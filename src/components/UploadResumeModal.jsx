@@ -4,6 +4,7 @@ import { X, UploadCloud, FileText, Plus, Trash2, CheckCircle2 } from 'lucide-rea
 export default function UploadResumeModal({ isOpen, onClose, onAddResume }) {
   const [fileName, setFileName] = useState('');
   const [fileSizeStr, setFileSizeStr] = useState('');
+  const [fileDataUrl, setFileDataUrl] = useState('');
   const [category, setCategory] = useState('Full-Stack & Web Engineering');
   const [tagInput, setTagInput] = useState('');
   const [tags, setTags] = useState([]);
@@ -12,12 +13,34 @@ export default function UploadResumeModal({ isOpen, onClose, onAddResume }) {
 
   if (!isOpen) return null;
 
+  const resetForm = () => {
+    setFileName('');
+    setFileSizeStr('');
+    setFileDataUrl('');
+    setCategory('Full-Stack & Web Engineering');
+    setTagInput('');
+    setTags([]);
+    setSummary('');
+    setSetAsDefault(false);
+  };
+
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
     if (file) {
       setFileName(file.name);
       const sizeKb = Math.round(file.size / 1024);
       setFileSizeStr(sizeKb > 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`);
+      if (file.size <= 1.5 * 1024 * 1024) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            setFileDataUrl(reader.result);
+          }
+        };
+        reader.readAsDataURL(file);
+      } else {
+        setFileDataUrl('');
+      }
     }
   };
 
@@ -50,10 +73,13 @@ export default function UploadResumeModal({ isOpen, onClose, onAddResume }) {
       tags: tags.length > 0 ? tags : ['General', 'Technical'],
       downloads: 0,
       fileType: 'application/pdf',
+      source: 'uploaded',
+      fileDataUrl: fileDataUrl || undefined,
       summary: summary.trim() || `Candidate resume tailored for ${category} roles.`
     };
 
     onAddResume(newResume);
+    resetForm();
     onClose();
   };
 

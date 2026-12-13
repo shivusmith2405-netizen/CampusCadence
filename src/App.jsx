@@ -1,16 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Navbar from './components/Navbar';
 import AuthPage from './components/AuthPage';
 import StudentProfileCard from './components/StudentProfileCard';
 import ResumeVault from './components/ResumeVault';
 import ResumePreviewModal from './components/ResumePreviewModal';
 import UploadResumeModal from './components/UploadResumeModal';
+import CreateResumeModal from './components/CreateResumeModal';
 import DrivesFeed from './components/DrivesFeed';
 import ApplyModal from './components/ApplyModal';
 import OptOutModal from './components/OptOutModal';
 import CoordinatorMetrics from './components/CoordinatorMetrics';
 import PostDriveModal from './components/PostDriveModal';
 import ApplicantsTable from './components/ApplicantsTable';
+import AllStudentsDirectory from './components/AllStudentsDirectory';
 import HrExportModal from './components/HrExportModal';
 import RoundProgressionTracker from './components/RoundProgressionTracker';
 import NotificationDrawer from './components/NotificationDrawer';
@@ -29,14 +31,26 @@ import {
   getStoredResumes,
   saveResumeForStudent,
   setDefaultResumeForStudent,
+  deleteResumeForStudent,
   getStoredApplications,
   saveApplication,
   removeApplication,
   updateApplicationStatuses,
   getActiveSession,
   setActiveSession,
-  clearActiveSession
+  clearActiveSession,
+  getStoredWhatsAppReminders,
+  saveWhatsAppReminder,
+  getWhatsAppConfig,
+  saveWhatsAppConfig
 } from './utils/storage';
+import { downloadResumeFile } from './utils/resumeDownload';
+import {
+  getDriveDeadlineStatus,
+  formatWhatsAppPhone,
+  buildReminderMessage,
+  dispatchWhatsAppViaWebhook
+} from './utils/whatsappReminder';
 
 import { 
   Building2, 
@@ -46,7 +60,8 @@ import {
   CheckCircle2,
   FileText, 
   UserCheck, 
-  BarChart3 
+  BarChart3,
+  Users
 } from 'lucide-react';
 
 const defaultStudent = {
@@ -76,7 +91,7 @@ export default function App() {
 
   // Active Tabs
   const [studentActiveTab, setStudentActiveTab] = useState('drives'); // 'drives', 'vault', 'applications'
-  const [adminActiveTab, setAdminActiveTab] = useState('applicants'); // 'applicants', 'metrics'
+  const [adminActiveTab, setAdminActiveTab] = useState('applicants'); // 'applicants', 'students', 'metrics'
 
   // Logged In Users
   const [student, setStudent] = useState(() => (
@@ -91,6 +106,8 @@ export default function App() {
   ));
 
   // Core Persistent Data
+  const [allStudents, setAllStudents] = useState(() => Object.values(getStoredStudents()));
+  const [isSyncingStudents, setIsSyncingStudents] = useState(false);
   const [drives, setDrives] = useState(() => getStoredDrives());
   const [applications, setApplications] = useState(() => getStoredApplications());
   const [resumes, setResumes] = useState(() => (
@@ -110,6 +127,7 @@ export default function App() {
   const [selectedResumeToPreview, setSelectedResumeToPreview] = useState(null);
 
   const [uploadResumeModalOpen, setUploadResumeModalOpen] = useState(false);
+  const [createResumeModalOpen, setCreateResumeModalOpen] = useState(false);
   const [postDriveModalOpen, setPostDriveModalOpen] = useState(false);
   const [hrExportModalOpen, setHrExportModalOpen] = useState(false);
   const [roundProgressionModalOpen, setRoundProgressionModalOpen] = useState(false);
@@ -122,9 +140,141 @@ export default function App() {
   // Toast
   const [toast, setToast] = useState(null);
 
+  // WhatsApp Reminders & Config
+  const [whatsappReminders, setWhatsappReminders] = useState(() => getStoredWhatsAppReminders());
+  const [whatsappConfig, setWhatsappConfig] = useState(() => getWhatsAppConfig());
+
   const showToast = (title, message, type = 'success') => {
     setToast({ title, message, type });
   };
+
+  const runAutoWhatsAppForDrives = async (targetDrives, currentStudents, currentApps, cfg) => {
+    if (!cfg?.webhookUrl || !Array.isArray(targetDrives) || targetDrives.length === 0) return;
+
+    const existingMap = getStoredWhatsAppReminders();
+    let sentCount = 0;
+
+    for (const drive of targetDrives) {
+      const deadlineInfo = getDriveDeadlineStatus(drive?.deadline);
+      if (!deadlineInfo.valid || !deadlineInfo.isTriggerWindow) continue;
+
+      const minCgpa = Number(drive.minCgpa || 0);
+      const maxBacklogs = Number(drive.maxBacklogs ?? 0);
+      const allowedBranches = drive.allowedBranches || [];
+
+      const pendingEligible = (currentStudents || []).filter((s) => {
+        if (!s || !s.usn || !s.phone) return false;
+        const cgpa = s.cgpa !== '' && s.cgpa !== undefined && s.cgpa !== null ? Number(s.cgpa) : 0;
+        const backlogs = Number(s.activeBacklogs ?? 0);
+        const branchOk = allowedBranches.length === 0 || allowedBranches.includes(s.branch);
+        if (isNaN(cgpa) || cgpa < minCgpa || backlogs > maxBacklogs || !branchOk) return false;
+
+        const hasReacted = (currentApps || []).some(
+          (a) =>
+            a.driveId === drive.id &&
+            ((a.usn && a.usn.toUpperCase() === s.usn.toUpperCase()) ||
+              (s.id && a.studentId === s.id))
+        );
+        if (hasReacted) return false;
+
+        const key = `${drive.id}::${s.usn.toUpperCase()}`;
+        return existingMap[key]?.status !== 'sent';
+      });
+
+      for (const s of pendingEligible) {
+        const phone = formatWhatsAppPhone(s.phone);
+        if (!phone) continue;
+        const message = buildReminderMessage(s, drive, deadlineInfo.daysLeft);
+
+        const result = await dispatchWhatsAppViaWebhook(cfg.webhookUrl, cfg.authToken, {
+          phone,
+          studentName: s.name || '',
+          usn: s.usn,
+          companyName: drive.companyName,
+          role: drive.role,
+          deadline: drive.deadline,
+          daysLeft: deadlineInfo.daysLeft,
+          message
+        });
+
+        const updatedAll = saveWhatsAppReminder(drive.id, s.usn, {
+          studentName: s.name || '',
+          phone,
+          companyName: drive.companyName,
+          status: result.ok ? 'sent' : 'failed',
+          mode: 'webhook',
+          sentAt: result.ok ? new Date().toISOString() : undefined,
+          error: result.ok ? undefined : result.error,
+          message
+        });
+        setWhatsappReminders({ ...updatedAll });
+        if (result.ok) sentCount += 1;
+      }
+    }
+
+    if (sentCount > 0) {
+      showToast(
+        'WhatsApp Reminders Sent',
+        `Automatically sent WhatsApp reminders to ${sentCount} pending eligible student(s).`
+      );
+    }
+  };
+
+  const handleMarkWhatsAppSent = (drive, studentRow, mode = 'wa_web') => {
+    if (!drive?.id || !studentRow?.usn) return;
+    const deadlineInfo = getDriveDeadlineStatus(drive.deadline);
+    const updatedAll = saveWhatsAppReminder(drive.id, studentRow.usn, {
+      studentName: studentRow.studentName || studentRow.name || '',
+      phone: formatWhatsAppPhone(studentRow.phone),
+      companyName: drive.companyName,
+      status: 'sent',
+      mode,
+      sentAt: new Date().toISOString(),
+      message: buildReminderMessage(studentRow, drive, deadlineInfo.daysLeft ?? 2)
+    });
+    setWhatsappReminders({ ...updatedAll });
+    showToast(
+      'WhatsApp Reminder Recorded',
+      `Marked WhatsApp reminder sent for ${studentRow.studentName || studentRow.usn}.`
+    );
+  };
+
+  const handleSaveWhatsAppConfig = (cfg) => {
+    const saved = saveWhatsAppConfig(cfg);
+    setWhatsappConfig(saved);
+    showToast(
+      'WhatsApp Settings Saved',
+      saved.webhookUrl
+        ? 'Webhook connected. Pending reminders within 2 days will auto-send.'
+        : 'Webhook cleared. Use Send WA links beside students to send manually.'
+    );
+    if (saved.webhookUrl) {
+      runAutoWhatsAppForDrives(drives, allStudents, applications, saved);
+    }
+  };
+
+  const handleSyncStudents = (notifyOnDone = false) => {
+    setIsSyncingStudents(true);
+    try {
+      const localStudents = Object.values(getStoredStudents());
+      setAllStudents(localStudents);
+      if (notifyOnDone) {
+        showToast('Records Refreshed', `Loaded ${localStudents.length} student record(s).`);
+      }
+    } finally {
+      setIsSyncingStudents(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isAuthenticated && currentRole === 'coordinator') {
+      const localStudents = Object.values(getStoredStudents());
+      setAllStudents(localStudents);
+      if (whatsappConfig?.webhookUrl) {
+        runAutoWhatsAppForDrives(drives, localStudents, applications, whatsappConfig);
+      }
+    }
+  }, [isAuthenticated, currentRole, drives.length]);
 
   // Auth Handlers
   const handleLoginSuccess = (role, userData) => {
@@ -135,6 +285,7 @@ export default function App() {
     if (role === 'student' && userData) {
       const fullStudent = { ...defaultStudent, ...userData };
       setStudent(fullStudent);
+      setAllStudents(Object.values(getStoredStudents()));
       const studentResumes = getStoredResumes(fullStudent.usn);
       setResumes(studentResumes);
       if (fullStudent.needsNameSetup || !fullStudent.name || fullStudent.name.trim() === '') {
@@ -142,6 +293,7 @@ export default function App() {
       }
     } else if (role === 'coordinator' && userData) {
       setAdminUser(userData);
+      setAllStudents(Object.values(getStoredStudents()));
     }
 
     showToast(
@@ -189,8 +341,33 @@ export default function App() {
       setResumes(prev => [...prev, newResume]);
     }
     showToast(
-      'Resume Added',
-      `"${newResume.name}" uploaded to your vault.`
+      newResume.source === 'created' ? 'Resume Created' : 'Resume Added',
+      newResume.source === 'created'
+        ? `"${newResume.name}" created and saved to your Resume Vault.`
+        : `"${newResume.name}" uploaded to your vault.`
+    );
+  };
+
+  const handleDownloadResume = (resume) => {
+    downloadResumeFile(resume, student);
+    showToast('Resume Downloaded', `"${resume.name}" downloaded as PDF.`);
+  };
+
+  const handleDeleteResume = (resumeId) => {
+    const target = resumes.find(r => r.id === resumeId);
+    if (student?.usn) {
+      const updated = deleteResumeForStudent(student.usn, resumeId);
+      setResumes(updated);
+    } else {
+      setResumes(prev => prev.filter(r => r.id !== resumeId));
+    }
+    if (selectedResumeToPreview?.id === resumeId) {
+      setPreviewResumeModalOpen(false);
+      setSelectedResumeToPreview(null);
+    }
+    showToast(
+      'Resume Deleted',
+      `"${target?.name || 'Resume'}" has been removed from your Resume Vault.`
     );
   };
 
@@ -202,6 +379,7 @@ export default function App() {
     });
     setStudent(saved);
     setActiveSession('student', saved);
+    setAllStudents(Object.values(getStoredStudents()));
 
     // Synchronize student name across applications in state & storage
     const allApps = getStoredApplications();
@@ -325,6 +503,9 @@ export default function App() {
       'Drive Published',
       `"${newDrive.companyName}" (${newDrive.role}) posted for students.`
     );
+    if (whatsappConfig?.webhookUrl) {
+      runAutoWhatsAppForDrives([newDrive], allStudents, applications, whatsappConfig);
+    }
   };
 
   const handleUpdateRoundStatus = (driveId, studentUsns, newStatus) => {
@@ -440,13 +621,6 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setStudentProfileModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white hover:bg-sand-100 text-charcoal-700 border border-border-subtle transition-colors shadow-subtle"
-                >
-                  <UserCheck className="w-3.5 h-3.5 text-sage-600" />
-                  <span>Student Details</span>
-                </button>
                 <span className="hidden lg:inline text-xs text-charcoal-400 font-medium">• RRCE • Bengaluru</span>
               </div>
             </div>
@@ -476,6 +650,9 @@ export default function App() {
                   }}
                   onSetDefaultResume={handleSetDefaultResume}
                   onOpenUploadModal={() => setUploadResumeModalOpen(true)}
+                  onOpenCreateModal={() => setCreateResumeModalOpen(true)}
+                  onDownloadResume={handleDownloadResume}
+                  onDeleteResume={handleDeleteResume}
                   defaultExpanded={true}
                 />
               </div>
@@ -604,7 +781,7 @@ export default function App() {
             </div>
 
             {/* Navigation Tabs */}
-            <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
+            <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle pb-3">
               <button
                 onClick={() => setAdminActiveTab('applicants')}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all ${
@@ -615,6 +792,24 @@ export default function App() {
               >
                 <UserCheck className="w-4 h-4 text-sage-600" />
                 <span>Applicants & Shortlists</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setAllStudents(Object.values(getStoredStudents()));
+                  setAdminActiveTab('students');
+                }}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all ${
+                  adminActiveTab === 'students'
+                    ? 'bg-surface text-charcoal shadow-subtle border border-border-subtle'
+                    : 'text-charcoal-600 hover:text-charcoal'
+                }`}
+              >
+                <Users className="w-4 h-4 text-sage-600" />
+                <span>All Students Directory</span>
+                <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-sand-200 text-charcoal-700 font-mono">
+                  {allStudents.length}
+                </span>
               </button>
 
               <button
@@ -636,6 +831,7 @@ export default function App() {
                 <ApplicantsTable
                   drives={drives}
                   applications={applications}
+                  students={allStudents}
                   selectedDriveId={selectedCoordinatorDriveId}
                   setSelectedDriveId={setSelectedCoordinatorDriveId}
                   onOpenExportModal={() => setHrExportModalOpen(true)}
@@ -644,16 +840,35 @@ export default function App() {
                     setSelectedResumeToPreview(res);
                     setPreviewResumeModalOpen(true);
                   }}
+                  whatsappReminders={whatsappReminders}
+                  whatsappConfig={whatsappConfig}
+                  onSaveWhatsAppConfig={handleSaveWhatsAppConfig}
+                  onMarkWhatsAppSent={handleMarkWhatsAppSent}
+                  onTriggerAutoWhatsApp={(drive) =>
+                    runAutoWhatsAppForDrives([drive], allStudents, applications, whatsappConfig)
+                  }
                 />
               </div>
             )}
 
-            {/* ADMIN TAB 2: METRICS */}
+            {/* ADMIN TAB 2: ALL STUDENTS DIRECTORY */}
+            {adminActiveTab === 'students' && (
+              <div className="space-y-4 animate-in fade-in duration-150">
+                <AllStudentsDirectory
+                  students={allStudents}
+                  applications={applications}
+                  onNotify={(title, msg) => showToast(title, msg)}
+                  onRefreshFromCloud={() => handleSyncStudents(true)}
+                  isSyncing={isSyncingStudents}
+                />
+              </div>
+            )}
+
+            {/* ADMIN TAB 3: METRICS */}
             {adminActiveTab === 'metrics' && (
               <div className="space-y-4 animate-in fade-in duration-150">
                 {(() => {
-                  const allStudents = getStoredStudents();
-                  const totalRegistered = Object.keys(allStudents).length;
+                  const totalRegistered = allStudents.length;
                   const placedCount = applications.filter(a => a.status && (a.status.toLowerCase().includes('selected') || a.status.toLowerCase().includes('placed'))).length;
                   const rate = totalRegistered > 0 ? Math.round((placedCount / totalRegistered) * 100) : 0;
                   return (
@@ -729,6 +944,14 @@ export default function App() {
         isOpen={uploadResumeModalOpen}
         onClose={() => setUploadResumeModalOpen(false)}
         onAddResume={handleAddResume}
+      />
+
+      {/* Create Resume Builder Modal */}
+      <CreateResumeModal
+        isOpen={createResumeModalOpen}
+        onClose={() => setCreateResumeModalOpen(false)}
+        onAddResume={handleAddResume}
+        student={student}
       />
 
       {/* Post Drive Modal */}

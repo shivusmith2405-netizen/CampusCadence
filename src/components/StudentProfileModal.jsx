@@ -318,7 +318,7 @@ export default function StudentProfileModal({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block font-semibold text-charcoal mb-1">Branch / Department</label>
                     <input
@@ -327,6 +327,26 @@ export default function StudentProfileModal({
                       value={`${formData.branch || 'Engineering'} (${formData.branchFullName || 'Department of Engineering'})`}
                       className="w-full px-3 py-2 rounded-xl border border-border-subtle bg-sand-100 text-charcoal-600 text-xs font-medium cursor-not-allowed"
                     />
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-charcoal mb-1">
+                      Current Semester <span className="text-clay-600">*</span>
+                    </label>
+                    <select
+                      value={formData.semester}
+                      onChange={(e) => handleChange('semester', e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-border-subtle bg-sand-50 focus:bg-white text-xs font-medium text-charcoal"
+                    >
+                      <option value="1st Semester">1st Semester</option>
+                      <option value="2nd Semester">2nd Semester</option>
+                      <option value="3rd Semester">3rd Semester</option>
+                      <option value="4th Semester">4th Semester</option>
+                      <option value="5th Semester">5th Semester</option>
+                      <option value="6th Semester">6th Semester</option>
+                      <option value="7th Semester">7th Semester</option>
+                      <option value="8th Semester">8th Semester</option>
+                    </select>
                   </div>
 
                   <div>

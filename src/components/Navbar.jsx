@@ -5,8 +5,7 @@ import {
   UserCheck, 
   Bell, 
   ChevronDown,
-  LogOut,
-  RefreshCw
+  LogOut
 } from 'lucide-react';
 
 export default function Navbar({ 
@@ -63,18 +62,6 @@ export default function Navbar({
 
           {/* Right Action Controls */}
           <div className="flex items-center gap-2 sm:gap-3">
-            {/* Quick Portal Switcher */}
-            <button
-              onClick={onSwitchRole}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-charcoal-700 bg-sand-100 hover:bg-sand-200 border border-border-subtle transition-colors"
-              title={currentRole === 'student' ? 'Switch to Admin Portal view' : 'Switch to Student Portal view'}
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-sage-600" />
-              <span className="hidden sm:inline">
-                {currentRole === 'student' ? 'Switch to Admin' : 'Switch to Student'}
-              </span>
-            </button>
-
             {/* Notification Bell */}
             <button
               onClick={onOpenNotifications}

@@ -1,9 +1,5 @@
 // Centralized Persistent Storage for Campus Cadence Placement Portal
-// Stores data locally (localStorage) and syncs directly to Firebase Cloud Firestore.
-// No custom backend server needed!
-
-import { db } from '../firebase';
-import { doc, setDoc, getDocs, collection } from "firebase/firestore";
+// Stores all application data locally in browser storage (localStorage) without any backend.
 
 const STORAGE_KEYS = {
   STUDENTS: 'campus_cadence_students_db',
@@ -12,7 +8,9 @@ const STORAGE_KEYS = {
   APPLICATIONS: 'campus_cadence_applications_db',
   RESUMES: 'campus_cadence_resumes_db',
   AUTH_SESSION: 'campus_cadence_active_session',
-  NOTIFICATIONS: 'campus_cadence_notifications_db'
+  NOTIFICATIONS: 'campus_cadence_notifications_db',
+  WHATSAPP_REMINDERS: 'campus_cadence_whatsapp_reminders_db',
+  WHATSAPP_CONFIG: 'campus_cadence_whatsapp_config'
 };
 
 // Safe helper for localStorage
@@ -33,19 +31,6 @@ const setJson = (key, data) => {
     localStorage.setItem(key, JSON.stringify(data));
   } catch (e) {
     console.warn(`Failed writing storage for ${key}:`, e);
-  }
-};
-
-// Background helper to safely sync with Firebase Cloud Firestore (without blocking UI)
-const syncToFirestore = async (collectionName, docId, data) => {
-  try {
-    if (db && docId) {
-      const docRef = doc(db, collectionName, String(docId));
-      await setDoc(docRef, data, { merge: true });
-    }
-  } catch (err) {
-    // Cloud Firestore is optional/offline-first; failures will not disrupt the application
-    console.warn(`Firestore sync [${collectionName}/${docId}]:`, err?.message || err);
   }
 };
 
@@ -78,9 +63,6 @@ export const saveStudentProfile = (studentData) => {
 
   all[normalized] = updated;
   setJson(STORAGE_KEYS.STUDENTS, all);
-
-  // Sync to Cloud Firestore without backend
-  syncToFirestore('students', normalized, updated);
 
   return updated;
 };
@@ -121,9 +103,6 @@ export const saveAdminProfile = (adminData) => {
   all[key] = updated;
   setJson(STORAGE_KEYS.ADMINS, all);
 
-  // Sync to Cloud Firestore
-  syncToFirestore('admins', key, updated);
-
   return updated;
 };
 
@@ -139,9 +118,6 @@ export const saveDrive = (newDrive) => {
   const drives = getStoredDrives();
   const updated = [newDrive, ...drives.filter(d => d.id !== newDrive.id)];
   setJson(STORAGE_KEYS.DRIVES, updated);
-
-  // Sync to Cloud Firestore
-  syncToFirestore('drives', newDrive.id, newDrive);
 
   return updated;
 };
@@ -182,9 +158,6 @@ export const saveResumeForStudent = (usn, resumeData) => {
   all[normalized] = updatedList;
   setJson(STORAGE_KEYS.RESUMES, all);
 
-  // Sync to Cloud Firestore
-  syncToFirestore('resumes', resumeData.id, { ...resumeData, usn: normalized });
-
   return updatedList;
 };
 
@@ -201,6 +174,25 @@ export const setDefaultResumeForStudent = (usn, resumeId) => {
 
   all[normalized] = updatedList;
   setJson(STORAGE_KEYS.RESUMES, all);
+  return updatedList;
+};
+
+export const deleteResumeForStudent = (usn, resumeId) => {
+  if (!usn || !resumeId) return [];
+  const normalized = usn.trim().toUpperCase();
+  const all = getJson(STORAGE_KEYS.RESUMES, {});
+  const userResumes = all[normalized] || [];
+
+  const removed = userResumes.find(r => r.id === resumeId);
+  let updatedList = userResumes.filter(r => r.id !== resumeId);
+
+  if (removed?.isDefault && updatedList.length > 0 && !updatedList.some(r => r.isDefault)) {
+    updatedList = updatedList.map((r, idx) => ({ ...r, isDefault: idx === 0 }));
+  }
+
+  all[normalized] = updatedList;
+  setJson(STORAGE_KEYS.RESUMES, all);
+
   return updatedList;
 };
 
@@ -222,9 +214,6 @@ export const saveApplication = (applicationData) => {
 
   const updated = [applicationData, ...clean];
   setJson(STORAGE_KEYS.APPLICATIONS, updated);
-
-  // Sync to Cloud Firestore
-  syncToFirestore('applications', applicationData.id, applicationData);
 
   return updated;
 };
@@ -252,17 +241,12 @@ export const updateApplicationStatuses = (driveId, studentUsns, newStatus) => {
         }
       ];
 
-      const updatedApp = {
+      return {
         ...app,
         status: newStatus,
         roundStage: stageName,
         history: newHistory
       };
-
-      // Sync updated app to cloud
-      syncToFirestore('applications', app.id, updatedApp);
-
-      return updatedApp;
     }
     return app;
   });
@@ -297,4 +281,54 @@ export const clearActiveSession = () => {
   } catch (e) {
     console.warn('Failed to clear active session:', e);
   }
+};
+
+/* ==========================================================================
+   7. WHATSAPP REMINDERS & WEBHOOK CONFIG
+   ========================================================================== */
+export const getStoredWhatsAppReminders = () => {
+  return getJson(STORAGE_KEYS.WHATSAPP_REMINDERS, {});
+};
+
+export const saveWhatsAppReminder = (driveId, usn, reminderRecord) => {
+  if (!driveId || !usn || !reminderRecord) return getStoredWhatsAppReminders();
+  const normalizedUsn = usn.trim().toUpperCase();
+  const key = `${driveId}::${normalizedUsn}`;
+  const all = getStoredWhatsAppReminders();
+
+  const updatedRecord = {
+    ...all[key],
+    ...reminderRecord,
+    id: key,
+    driveId,
+    usn: normalizedUsn,
+    updatedAt: new Date().toISOString()
+  };
+
+  const updatedAll = {
+    ...all,
+    [key]: updatedRecord
+  };
+
+  setJson(STORAGE_KEYS.WHATSAPP_REMINDERS, updatedAll);
+
+  return updatedAll;
+};
+
+export const getWhatsAppConfig = () => {
+  const stored = getJson(STORAGE_KEYS.WHATSAPP_CONFIG, null);
+  return {
+    webhookUrl: stored?.webhookUrl || import.meta.env.VITE_WHATSAPP_WEBHOOK_URL || '',
+    authToken: stored?.authToken || import.meta.env.VITE_WHATSAPP_AUTH_TOKEN || ''
+  };
+};
+
+export const saveWhatsAppConfig = (config) => {
+  const clean = {
+    webhookUrl: (config?.webhookUrl || '').trim(),
+    authToken: (config?.authToken || '').trim(),
+    updatedAt: new Date().toISOString()
+  };
+  setJson(STORAGE_KEYS.WHATSAPP_CONFIG, clean);
+  return clean;
 };
