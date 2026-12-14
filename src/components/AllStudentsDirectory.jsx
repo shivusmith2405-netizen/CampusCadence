@@ -317,7 +317,7 @@ export default function AllStudentsDirectory({
                   onClick={onRefreshFromCloud}
                   disabled={isSyncing}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-charcoal-700 bg-white hover:bg-sand-100 border border-border-subtle transition-colors shadow-subtle disabled:opacity-60"
-                  title="Refresh latest student profiles from local storage"
+                  title="Refresh latest student profiles from Supabase"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 text-sage-600 ${isSyncing ? 'animate-spin' : ''}`} />
                   <span>{isSyncing ? 'Refreshing...' : 'Refresh Records'}</span>

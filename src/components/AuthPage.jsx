@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { 
-  GraduationCap, 
   ShieldCheck, 
   UserCheck, 
   Lock, 
@@ -10,13 +9,16 @@ import {
   EyeOff, 
   ArrowRight, 
   AlertCircle,
+  CheckCircle2,
   User 
 } from 'lucide-react';
 import { 
-  getStudentByUsn, 
-  saveStudentProfile, 
-  getAdminByEmailOrId, 
-  saveAdminProfile 
+  authenticateStudent, 
+  registerStudent, 
+  authenticateAdmin, 
+  registerAdmin,
+  getRememberedLoginId,
+  setRememberedLoginId
 } from '../utils/storage';
 
 export default function AuthPage({ onLoginSuccess }) {
@@ -25,21 +27,21 @@ export default function AuthPage({ onLoginSuccess }) {
   const [showPassword, setShowPassword] = useState(false);
 
   // Student Login Fields
-  const [studentLoginId, setStudentLoginId] = useState('');
+  const [studentLoginId, setStudentLoginId] = useState(() => getRememberedLoginId('student'));
   const [studentPassword, setStudentPassword] = useState('');
+  const [rememberStudent, setRememberStudent] = useState(() => Boolean(getRememberedLoginId('student')));
 
   // Student Register Fields
   const [studentRegName, setStudentRegName] = useState('');
   const [studentRegUsn, setStudentRegUsn] = useState('');
   const [studentRegBranch, setStudentRegBranch] = useState('ISE');
-  const [studentRegCgpa, setStudentRegCgpa] = useState('');
-  const [studentRegBacklogs, setStudentRegBacklogs] = useState('0');
   const [studentRegEmail, setStudentRegEmail] = useState('');
   const [studentRegPassword, setStudentRegPassword] = useState('');
 
   // Admin Login Fields
-  const [adminLoginId, setAdminLoginId] = useState('');
+  const [adminLoginId, setAdminLoginId] = useState(() => getRememberedLoginId('admin'));
   const [adminPassword, setAdminPassword] = useState('');
+  const [rememberAdmin, setRememberAdmin] = useState(() => Boolean(getRememberedLoginId('admin')));
 
   // Admin Register Fields
   const [adminRegName, setAdminRegName] = useState('');
@@ -50,171 +52,130 @@ export default function AuthPage({ onLoginSuccess }) {
   const [adminRegPassword, setAdminRegPassword] = useState('');
 
   const [errorMessage, setErrorMessage] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleStudentSubmit = (e) => {
+  const USN_REGEX = /^1RR\d{2}[A-Z]{2}\d{3}$/i;
+
+  const handleStudentSubmit = async (e) => {
     e.preventDefault();
     setErrorMessage('');
+    setSuccessMessage('');
+    setIsSubmitting(true);
 
-    if (mode === 'login') {
-      const enteredUsn = studentLoginId.trim().toUpperCase();
-      if (!enteredUsn || !studentPassword.trim()) {
-        setErrorMessage('Please enter both your USN and Password.');
-        return;
-      }
-
-      // Check if student profile is already saved in localStorage for this USN
-      const existingStudent = getStudentByUsn(enteredUsn);
-
-      if (existingStudent && existingStudent.name && existingStudent.name.trim() !== '' && existingStudent.name !== enteredUsn) {
-        // Saved profile found with real name! Login directly without re-asking
-        onLoginSuccess('student', existingStudent);
-      } else {
-        // First-time login for this USN or name not yet set
-        let branchCode = 'ISE';
-        let branchFullName = 'Information Science & Engineering';
-
-        if (enteredUsn.includes('CS')) {
-          branchCode = 'CSE';
-          branchFullName = 'Computer Science & Engineering';
-        } else if (enteredUsn.includes('IS')) {
-          branchCode = 'ISE';
-          branchFullName = 'Information Science & Engineering';
-        } else if (enteredUsn.includes('EC')) {
-          branchCode = 'ECE';
-          branchFullName = 'Electronics & Communication Engineering';
-        } else if (enteredUsn.includes('AI')) {
-          branchCode = 'AI&DS';
-          branchFullName = 'Artificial Intelligence & Data Science';
-        } else if (enteredUsn.includes('EE')) {
-          branchCode = 'EEE';
-          branchFullName = 'Electrical & Electronics Engineering';
-        } else if (enteredUsn.includes('ME')) {
-          branchCode = 'Mech';
-          branchFullName = 'Mechanical Engineering';
-        } else if (enteredUsn.includes('CV')) {
-          branchCode = 'Civil';
-          branchFullName = 'Civil Engineering';
+    try {
+      if (mode === 'login') {
+        const enteredUsn = studentLoginId.trim().toUpperCase();
+        if (!enteredUsn || !studentPassword.trim()) {
+          setErrorMessage('Please enter both your USN and Password.');
+          return;
         }
 
-        const newStudent = {
-          id: existingStudent?.id || `std-${Date.now()}`,
-          name: '', // Do NOT set to USN! User will enter their real name once
-          usn: enteredUsn,
-          branch: existingStudent?.branch || branchCode,
-          branchFullName: existingStudent?.branchFullName || branchFullName,
-          semester: existingStudent?.semester || '7th Semester',
-          dob: existingStudent?.dob || '',
-          phone: existingStudent?.phone || '',
-          cgpa: existingStudent?.cgpa !== undefined ? existingStudent.cgpa : '',
-          tenthPercentage: existingStudent?.tenthPercentage || '',
-          twelfthPercentage: existingStudent?.twelfthPercentage || '',
-          aadharNumber: existingStudent?.aadharNumber || '',
-          passportNumber: existingStudent?.passportNumber || '',
-          gender: existingStudent?.gender || 'Male',
-          activeBacklogs: existingStudent?.activeBacklogs !== undefined ? existingStudent.activeBacklogs : 0,
-          email: existingStudent?.email || `${enteredUsn.toLowerCase()}@rrce.org`,
-          departmentRank: existingStudent?.departmentRank || 1,
-          totalStudentsInBranch: 120,
-          verified: true,
-          needsNameSetup: true // Signals App to prompt for name once
-        };
+        const loggedInStudent = await authenticateStudent(enteredUsn, studentPassword);
+        setRememberedLoginId('student', enteredUsn, rememberStudent);
+        onLoginSuccess('student', loggedInStudent);
+      } else {
+        const trimmedName = studentRegName.trim();
+        const normalizedUsn = studentRegUsn.trim().toUpperCase();
+        const trimmedEmail = studentRegEmail.trim().toLowerCase();
 
-        saveStudentProfile(newStudent);
-        onLoginSuccess('student', newStudent);
+        if (
+          !trimmedName ||
+          !normalizedUsn ||
+          !trimmedEmail ||
+          !studentRegBranch ||
+          !studentRegPassword
+        ) {
+          setErrorMessage('Please fill in all required registration fields (Full Name, USN, Branch, Email, Password).');
+          return;
+        }
+
+        if (!USN_REGEX.test(normalizedUsn)) {
+          setErrorMessage('Invalid USN format. Expected format like 1RR24IS071 (1RR<Year><2-letter Branch><3-digit RollNo>).');
+          return;
+        }
+
+        if (studentRegPassword.length < 6) {
+          setErrorMessage('Password must be at least 6 characters long.');
+          return;
+        }
+
+        await registerStudent(
+          {
+            name: trimmedName,
+            usn: normalizedUsn,
+            branch: studentRegBranch,
+            cgpa: null,
+            activeBacklogs: 0,
+            email: trimmedEmail
+          },
+          studentRegPassword
+        );
+
+        setStudentLoginId(normalizedUsn);
+        setStudentPassword('');
+        setStudentRegPassword('');
+        setMode('login');
+        setSuccessMessage('Registration successful! Please sign in with your USN and password.');
       }
-    } else {
-      if (!studentRegName || !studentRegUsn || !studentRegEmail || !studentRegPassword) {
-        setErrorMessage('Please fill in all required registration fields.');
-        return;
-      }
-
-      const branchFullNames = {
-        ISE: 'Information Science & Engineering',
-        CSE: 'Computer Science & Engineering',
-        ECE: 'Electronics & Communication Engineering',
-        'AI&DS': 'Artificial Intelligence & Data Science',
-        EEE: 'Electrical & Electronics Engineering',
-        Mech: 'Mechanical Engineering',
-        Civil: 'Civil Engineering'
-      };
-
-      const normalizedUsn = studentRegUsn.trim().toUpperCase();
-
-      const registeredStudent = {
-        id: `std-${Date.now()}`,
-        name: studentRegName.trim(),
-        usn: normalizedUsn,
-        branch: studentRegBranch,
-        branchFullName: branchFullNames[studentRegBranch] || studentRegBranch,
-        semester: '7th Semester',
-        dob: '',
-        phone: '',
-        cgpa: parseFloat(studentRegCgpa) || '',
-        tenthPercentage: '',
-        twelfthPercentage: '',
-        aadharNumber: '',
-        passportNumber: '',
-        gender: 'Male',
-        activeBacklogs: parseInt(studentRegBacklogs) || 0,
-        email: studentRegEmail.trim(),
-        departmentRank: 1,
-        totalStudentsInBranch: 120,
-        verified: true,
-        needsNameSetup: false
-      };
-
-      saveStudentProfile(registeredStudent);
-      onLoginSuccess('student', registeredStudent);
+    } catch (err) {
+      setErrorMessage(err?.message || 'Authentication failed. Please try again.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleAdminSubmit = (e) => {
+  const handleAdminSubmit = async (e) => {
     e.preventDefault();
     setErrorMessage('');
+    setSuccessMessage('');
+    setIsSubmitting(true);
 
-    if (mode === 'login') {
-      const cleanId = adminLoginId.trim();
-      if (!cleanId || !adminPassword.trim()) {
-        setErrorMessage('Please enter your Admin Username and Password.');
-        return;
-      }
+    try {
+      if (mode === 'login') {
+        const cleanId = adminLoginId.trim();
+        if (!cleanId || !adminPassword.trim()) {
+          setErrorMessage('Please enter your Admin ID and Password.');
+          return;
+        }
 
-      const existingAdmin = getAdminByEmailOrId(cleanId);
-      if (existingAdmin) {
-        onLoginSuccess('coordinator', existingAdmin);
+        const loggedInAdmin = await authenticateAdmin(cleanId, adminPassword);
+        setRememberedLoginId('admin', cleanId, rememberAdmin);
+        onLoginSuccess('coordinator', loggedInAdmin);
       } else {
-        const formattedName = cleanId.toLowerCase() === 'admin' 
-          ? 'Admin Officer' 
-          : cleanId.includes('@') ? cleanId.split('@')[0] : cleanId;
-        const newAdmin = {
-          id: `adm-${Date.now()}`,
-          username: cleanId,
-          name: formattedName,
-          role: 'Placement Coordinator',
-          staffId: cleanId.toUpperCase(),
-          email: cleanId.includes('@') ? cleanId : `${cleanId.toLowerCase()}@rrce.org`,
-          department: 'Department of Training & Placement'
-        };
-        saveAdminProfile(newAdmin);
-        onLoginSuccess('coordinator', newAdmin);
-      }
-    } else {
-      if (!adminRegName || !adminRegEmail || !adminRegPassword) {
-        setErrorMessage('Please complete all admin registration fields.');
-        return;
-      }
+        if (!adminRegName.trim() || !adminRegEmail.trim() || !adminRegPassword) {
+          setErrorMessage('Please complete all admin registration fields.');
+          return;
+        }
 
-      const registeredAdmin = {
-        id: `adm-${Date.now()}`,
-        name: adminRegName.trim(),
-        role: adminRegRole || 'Placement Coordinator',
-        staffId: adminRegStaffId ? adminRegStaffId.trim().toUpperCase() : `STAFF-${Date.now().toString().slice(-4)}`,
-        email: adminRegEmail.trim().toLowerCase(),
-        department: 'Department of Training & Placement'
-      };
+        if (adminRegPassword.length < 6) {
+          setErrorMessage('Password must be at least 6 characters long.');
+          return;
+        }
 
-      saveAdminProfile(registeredAdmin);
-      onLoginSuccess('coordinator', registeredAdmin);
+        const registeredAdmin = await registerAdmin(
+          {
+            name: adminRegName.trim(),
+            role: adminRegRole || 'Placement Coordinator',
+            staffId: adminRegStaffId
+              ? adminRegStaffId.trim().toUpperCase()
+              : `STAFF-${Date.now().toString().slice(-4)}`,
+            email: adminRegEmail.trim().toLowerCase(),
+            department: 'Department of Training & Placement'
+          },
+          adminRegPassword
+        );
+
+        setAdminLoginId(registeredAdmin.adminId);
+        setAdminPassword('');
+        setAdminRegPassword('');
+        setMode('login');
+        setSuccessMessage(`Admin account (${registeredAdmin.adminId}) created! Please sign in.`);
+      }
+    } catch (err) {
+      setErrorMessage(err?.message || 'Admin authentication failed. Please try again.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -223,11 +184,13 @@ export default function AuthPage({ onLoginSuccess }) {
       
       {/* College Placement Crest & Header */}
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center mb-6">
-        <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-sage-600 text-white shadow-subtle mb-3">
-          <GraduationCap className="w-6 h-6" />
-        </div>
+        <img
+          src="/rrce-logo.png"
+          alt="RajaRajeswari College of Engineering Logo"
+          className="h-16 w-auto object-contain mx-auto drop-shadow-sm mb-3"
+        />
         <h1 className="text-xl sm:text-2xl font-bold text-charcoal tracking-tight">
-          RajaRajeswari College of Engineering (RRCE)
+          RajaRajeswari College of Engineering
         </h1>
         <p className="text-xs text-charcoal-500 mt-0.5">
           Department of Training & Placement • Bengaluru
@@ -245,6 +208,7 @@ export default function AuthPage({ onLoginSuccess }) {
               onClick={() => {
                 setPortal('student');
                 setErrorMessage('');
+                setSuccessMessage('');
               }}
               className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
                 portal === 'student'
@@ -261,6 +225,7 @@ export default function AuthPage({ onLoginSuccess }) {
               onClick={() => {
                 setPortal('admin');
                 setErrorMessage('');
+                setSuccessMessage('');
               }}
               className={`py-2 px-3 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
                 portal === 'admin'
@@ -294,6 +259,7 @@ export default function AuthPage({ onLoginSuccess }) {
                 onClick={() => {
                   setMode('login');
                   setErrorMessage('');
+                  setSuccessMessage('');
                 }}
                 className={`px-2.5 py-1 rounded font-semibold transition-all ${
                   mode === 'login' ? 'bg-surface text-charcoal shadow-subtle' : 'text-charcoal-500'
@@ -306,6 +272,7 @@ export default function AuthPage({ onLoginSuccess }) {
                 onClick={() => {
                   setMode('register');
                   setErrorMessage('');
+                  setSuccessMessage('');
                 }}
                 className={`px-2.5 py-1 rounded font-semibold transition-all ${
                   mode === 'register' ? 'bg-surface text-charcoal shadow-subtle' : 'text-charcoal-500'
@@ -315,6 +282,14 @@ export default function AuthPage({ onLoginSuccess }) {
               </button>
             </div>
           </div>
+
+          {/* Success Message */}
+          {successMessage && (
+            <div className="p-2.5 rounded-lg bg-sage-50 border border-sage-200 text-sage-800 text-xs flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-sage-600 flex-shrink-0" />
+              <span>{successMessage}</span>
+            </div>
+          )}
 
           {/* Error Message */}
           {errorMessage && (
@@ -375,6 +350,16 @@ export default function AuthPage({ onLoginSuccess }) {
                       </button>
                     </div>
                   </div>
+
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs text-charcoal-600">
+                    <input
+                      type="checkbox"
+                      checked={rememberStudent}
+                      onChange={(e) => setRememberStudent(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded border-border-subtle text-sage-600 focus:ring-sage-500"
+                    />
+                    <span>Remember me (save USN on this device)</span>
+                  </label>
                 </>
               ) : (
                 /* Registration Form */
@@ -404,49 +389,20 @@ export default function AuthPage({ onLoginSuccess }) {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div>
-                      <label className="block font-semibold text-charcoal mb-1">Branch *</label>
-                      <select
-                        value={studentRegBranch}
-                        onChange={(e) => setStudentRegBranch(e.target.value)}
-                        className="w-full px-2.5 py-2 rounded-xl border border-border-subtle bg-sand-50 text-xs font-medium"
-                      >
-                        <option value="ISE">ISE</option>
-                        <option value="CSE">CSE</option>
-                        <option value="ECE">ECE</option>
-                        <option value="AI&DS">AI&DS</option>
-                        <option value="EEE">EEE</option>
-                        <option value="Civil">Civil</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block font-semibold text-charcoal mb-1">CGPA *</label>
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        max="10"
-                        required
-                        value={studentRegCgpa}
-                        onChange={(e) => setStudentRegCgpa(e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-border-subtle bg-sand-50 text-xs font-bold"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block font-semibold text-charcoal mb-1">Backlogs</label>
-                      <select
-                        value={studentRegBacklogs}
-                        onChange={(e) => setStudentRegBacklogs(e.target.value)}
-                        className="w-full px-2 py-2 rounded-xl border border-border-subtle bg-sand-50 text-xs font-medium"
-                      >
-                        <option value="0">0 Clear</option>
-                        <option value="1">1 Active</option>
-                        <option value="2">2 Active</option>
-                      </select>
-                    </div>
+                  <div>
+                    <label className="block font-semibold text-charcoal mb-1">Branch *</label>
+                    <select
+                      value={studentRegBranch}
+                      onChange={(e) => setStudentRegBranch(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-border-subtle bg-sand-50 text-xs font-medium"
+                    >
+                      <option value="ISE">ISE</option>
+                      <option value="CSE">CSE</option>
+                      <option value="ECE">ECE</option>
+                      <option value="AI&DS">AI&DS</option>
+                      <option value="EEE">EEE</option>
+                      <option value="Civil">Civil</option>
+                    </select>
                   </div>
 
                   <div>
@@ -454,7 +410,7 @@ export default function AuthPage({ onLoginSuccess }) {
                     <input
                       type="email"
                       required
-                      placeholder="e.g. rohan.s@msrit.edu"
+                      placeholder="e.g. rohan.s@rrce.org"
                       value={studentRegEmail}
                       onChange={(e) => setStudentRegEmail(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl border border-border-subtle bg-sand-50 text-xs"
@@ -478,9 +434,10 @@ export default function AuthPage({ onLoginSuccess }) {
               <div className="pt-1">
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-subtle transition-all"
+                  disabled={isSubmitting}
+                  className="w-full py-2.5 px-4 rounded-xl bg-sage-600 hover:bg-sage-700 disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-subtle transition-all"
                 >
-                  <span>{mode === 'login' ? 'Sign In to Portal' : 'Register for Placements'}</span>
+                  <span>{isSubmitting ? 'Please wait...' : mode === 'login' ? 'Sign In to Portal' : 'Register for Placements'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -496,14 +453,14 @@ export default function AuthPage({ onLoginSuccess }) {
                 <>
                   <div>
                     <label className="block font-semibold text-charcoal mb-1">
-                      Admin Username
+                      Admin ID
                     </label>
                     <div className="relative">
                       <User className="w-3.5 h-3.5 text-charcoal-400 absolute left-3 top-2.5 pointer-events-none" />
                       <input
                         type="text"
                         required
-                        placeholder="e.g. admin"
+                        placeholder="e.g. RRCE-ADMIN"
                         value={adminLoginId}
                         onChange={(e) => setAdminLoginId(e.target.value)}
                         className="w-full pl-9 pr-3 py-2 rounded-xl border border-border-subtle bg-sand-50 focus:bg-white text-xs"
@@ -533,6 +490,16 @@ export default function AuthPage({ onLoginSuccess }) {
                       </button>
                     </div>
                   </div>
+
+                  <label className="inline-flex items-center gap-2 cursor-pointer select-none text-xs text-charcoal-600">
+                    <input
+                      type="checkbox"
+                      checked={rememberAdmin}
+                      onChange={(e) => setRememberAdmin(e.target.checked)}
+                      className="w-3.5 h-3.5 rounded border-border-subtle text-sage-600 focus:ring-sage-500"
+                    />
+                    <span>Remember me (save Admin ID on this device)</span>
+                  </label>
                 </>
               ) : (
                 /* Admin Register Form */
@@ -603,9 +570,10 @@ export default function AuthPage({ onLoginSuccess }) {
               <div className="pt-1">
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 rounded-xl bg-sage-600 hover:bg-sage-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-subtle transition-all"
+                  disabled={isSubmitting}
+                  className="w-full py-2.5 px-4 rounded-xl bg-sage-600 hover:bg-sage-700 disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-subtle transition-all"
                 >
-                  <span>{mode === 'login' ? 'Sign In to Admin Portal' : 'Complete Setup & Sign In'}</span>
+                  <span>{isSubmitting ? 'Please wait...' : mode === 'login' ? 'Sign In to Admin Portal' : 'Complete Setup & Register'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>

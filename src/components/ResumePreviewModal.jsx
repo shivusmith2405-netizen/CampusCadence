@@ -178,7 +178,7 @@ export default function ResumePreviewModal({
                     Bachelor of Engineering ({displayBranch || 'B.E.'})
                   </div>
                   <div className="text-charcoal-500 text-[11px]">
-                    RajaRajeswari College of Engineering (RRCE), Bengaluru
+                    RajaRajeswari College of Engineering, Bengaluru
                   </div>
                   {(displayTenth || displayTwelfth) && (
                     <div className="text-[11px] text-charcoal-500 mt-0.5">

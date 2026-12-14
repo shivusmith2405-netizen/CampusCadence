@@ -19,15 +19,12 @@ import NotificationDrawer from './components/NotificationDrawer';
 import Toast from './components/Toast';
 import PlacementChatbot from './components/PlacementChatbot';
 import StudentProfileModal from './components/StudentProfileModal';
-import { 
+import {
   getStoredStudents,
-  getStudentByUsn, 
+  getStudentByUsn,
   saveStudentProfile,
-  getStoredAdmins,
-  saveAdminProfile,
   getStoredDrives,
   saveDrive,
-  deleteDrive,
   getStoredResumes,
   saveResumeForStudent,
   setDefaultResumeForStudent,
@@ -36,13 +33,11 @@ import {
   saveApplication,
   removeApplication,
   updateApplicationStatuses,
-  getActiveSession,
-  setActiveSession,
-  clearActiveSession,
-  getStoredWhatsAppReminders,
-  saveWhatsAppReminder,
   getWhatsAppConfig,
-  saveWhatsAppConfig
+  checkSupabaseConnection,
+  getPersistedSession,
+  savePersistedSession,
+  clearPersistedSession
 } from './utils/storage';
 import { downloadResumeFile } from './utils/resumeDownload';
 import {
@@ -84,39 +79,40 @@ const defaultStudent = {
 };
 
 export default function App() {
-  // Authentication & Session
-  const activeSession = getActiveSession();
-  const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(activeSession));
-  const [currentRole, setCurrentRole] = useState(() => activeSession?.role || 'student'); // 'student' or 'coordinator'
+  // Authentication & Session (restored from localStorage on page refresh)
+  const initialSession = getPersistedSession();
+  const [isAuthenticated, setIsAuthenticated] = useState(() => Boolean(initialSession));
+  const [currentRole, setCurrentRole] = useState(() => initialSession?.role || 'student'); // 'student' or 'coordinator'
 
   // Active Tabs
   const [studentActiveTab, setStudentActiveTab] = useState('drives'); // 'drives', 'vault', 'applications'
   const [adminActiveTab, setAdminActiveTab] = useState('applicants'); // 'applicants', 'students', 'metrics'
 
   // Logged In Users
-  const [student, setStudent] = useState(() => (
-    activeSession?.role === 'student' && activeSession?.user
-      ? { ...defaultStudent, ...activeSession.user }
+  const [student, setStudent] = useState(() =>
+    initialSession?.role === 'student' && initialSession?.user
+      ? { ...defaultStudent, ...initialSession.user }
       : defaultStudent
-  ));
-  const [adminUser, setAdminUser] = useState(() => (
-    activeSession?.role === 'coordinator' && activeSession?.user
-      ? activeSession.user
-      : { id: 'adm-001', name: 'Admin Officer', role: 'Placement Coordinator', department: 'Admin Portal' }
-  ));
+  );
+  const [adminUser, setAdminUser] = useState(() =>
+    initialSession?.role === 'coordinator' && initialSession?.user
+      ? initialSession.user
+      : {
+          id: 'adm-001',
+          name: 'Admin Officer',
+          role: 'Placement Coordinator',
+          department: 'Admin Portal'
+        }
+  );
 
-  // Core Persistent Data
-  const [allStudents, setAllStudents] = useState(() => Object.values(getStoredStudents()));
+  // Core Persistent Data (loaded from Supabase)
+  const [allStudents, setAllStudents] = useState([]);
   const [isSyncingStudents, setIsSyncingStudents] = useState(false);
-  const [drives, setDrives] = useState(() => getStoredDrives());
-  const [applications, setApplications] = useState(() => getStoredApplications());
-  const [resumes, setResumes] = useState(() => (
-    activeSession?.role === 'student' && activeSession?.user?.usn
-      ? getStoredResumes(activeSession.user.usn)
-      : []
-  ));
+  const [drives, setDrives] = useState([]);
+  const [applications, setApplications] = useState([]);
+  const [resumes, setResumes] = useState([]);
 
-  const [selectedCoordinatorDriveId, setSelectedCoordinatorDriveId] = useState(() => drives[0]?.id || null);
+  const [selectedCoordinatorDriveId, setSelectedCoordinatorDriveId] = useState(null);
 
   // Modals
   const [applyModalOpen, setApplyModalOpen] = useState(false);
@@ -139,19 +135,71 @@ export default function App() {
 
   // Toast
   const [toast, setToast] = useState(null);
+  const [supabaseStatus, setSupabaseStatus] = useState('checking'); // 'checking' | 'connected' | 'disconnected'
 
   // WhatsApp Reminders & Config
-  const [whatsappReminders, setWhatsappReminders] = useState(() => getStoredWhatsAppReminders());
+  const [whatsappReminders, setWhatsappReminders] = useState({});
   const [whatsappConfig, setWhatsappConfig] = useState(() => getWhatsAppConfig());
 
   const showToast = (title, message, type = 'success') => {
     setToast({ title, message, type });
   };
 
+  const enrichApplications = (rawApps, studentsList, drivesList, resumesList = []) => {
+    const studentByUsn = new Map((studentsList || []).map((s) => [s.usn?.toUpperCase(), s]));
+    const driveById = new Map((drivesList || []).map((d) => [d.id, d]));
+    const resumeById = new Map((resumesList || []).map((r) => [r.id, r]));
+
+    return (rawApps || []).map((app) => {
+      const stu = studentByUsn.get(app.usn?.toUpperCase());
+      const drv = driveById.get(app.driveId);
+      const res = app.attachedResumeId ? resumeById.get(app.attachedResumeId) : null;
+      return {
+        ...app,
+        studentId: stu?.id || app.studentId,
+        studentName: stu?.name || app.studentName || app.usn,
+        branch: stu?.branch || app.branch || '',
+        cgpa: stu?.cgpa ?? app.cgpa ?? '',
+        backlogs: stu?.activeBacklogs ?? app.backlogs ?? 0,
+        email: stu?.email || app.email || '',
+        phone: stu?.phone || app.phone || '',
+        companyName: drv?.companyName || app.companyName || 'Company',
+        attachedResumeName: res?.name || app.attachedResumeName || 'Resume.pdf'
+      };
+    });
+  };
+
+  const loadPortalData = async (studentUsn = null) => {
+    const [fetchedDrives, fetchedStudents, fetchedApps] = await Promise.all([
+      getStoredDrives(),
+      getStoredStudents(),
+      getStoredApplications()
+    ]);
+
+    let fetchedResumes = [];
+    if (studentUsn) {
+      const [latestStudent, studentResumes] = await Promise.all([
+        getStudentByUsn(studentUsn),
+        getStoredResumes(studentUsn)
+      ]);
+      if (latestStudent) {
+        setStudent({ ...defaultStudent, ...latestStudent });
+      }
+      fetchedResumes = studentResumes;
+      setResumes(fetchedResumes);
+    }
+
+    setDrives(fetchedDrives);
+    setAllStudents(fetchedStudents);
+    setApplications(enrichApplications(fetchedApps, fetchedStudents, fetchedDrives, fetchedResumes));
+    setSelectedCoordinatorDriveId((prev) => prev || fetchedDrives[0]?.id || null);
+
+    return { fetchedDrives, fetchedStudents, fetchedApps, fetchedResumes };
+  };
+
   const runAutoWhatsAppForDrives = async (targetDrives, currentStudents, currentApps, cfg) => {
     if (!cfg?.webhookUrl || !Array.isArray(targetDrives) || targetDrives.length === 0) return;
 
-    const existingMap = getStoredWhatsAppReminders();
     let sentCount = 0;
 
     for (const drive of targetDrives) {
@@ -178,7 +226,7 @@ export default function App() {
         if (hasReacted) return false;
 
         const key = `${drive.id}::${s.usn.toUpperCase()}`;
-        return existingMap[key]?.status !== 'sent';
+        return whatsappReminders[key]?.status !== 'sent';
       });
 
       for (const s of pendingEligible) {
@@ -197,17 +245,23 @@ export default function App() {
           message
         });
 
-        const updatedAll = saveWhatsAppReminder(drive.id, s.usn, {
-          studentName: s.name || '',
-          phone,
-          companyName: drive.companyName,
-          status: result.ok ? 'sent' : 'failed',
-          mode: 'webhook',
-          sentAt: result.ok ? new Date().toISOString() : undefined,
-          error: result.ok ? undefined : result.error,
-          message
-        });
-        setWhatsappReminders({ ...updatedAll });
+        const key = `${drive.id}::${s.usn.toUpperCase()}`;
+        setWhatsappReminders((prev) => ({
+          ...prev,
+          [key]: {
+            id: key,
+            driveId: drive.id,
+            usn: s.usn.toUpperCase(),
+            studentName: s.name || '',
+            phone,
+            companyName: drive.companyName,
+            status: result.ok ? 'sent' : 'failed',
+            mode: 'webhook',
+            sentAt: result.ok ? new Date().toISOString() : undefined,
+            error: result.ok ? undefined : result.error,
+            message
+          }
+        }));
         if (result.ok) sentCount += 1;
       }
     }
@@ -223,16 +277,23 @@ export default function App() {
   const handleMarkWhatsAppSent = (drive, studentRow, mode = 'wa_web') => {
     if (!drive?.id || !studentRow?.usn) return;
     const deadlineInfo = getDriveDeadlineStatus(drive.deadline);
-    const updatedAll = saveWhatsAppReminder(drive.id, studentRow.usn, {
-      studentName: studentRow.studentName || studentRow.name || '',
-      phone: formatWhatsAppPhone(studentRow.phone),
-      companyName: drive.companyName,
-      status: 'sent',
-      mode,
-      sentAt: new Date().toISOString(),
-      message: buildReminderMessage(studentRow, drive, deadlineInfo.daysLeft ?? 2)
-    });
-    setWhatsappReminders({ ...updatedAll });
+    const normalizedUsn = studentRow.usn.trim().toUpperCase();
+    const key = `${drive.id}::${normalizedUsn}`;
+    setWhatsappReminders((prev) => ({
+      ...prev,
+      [key]: {
+        id: key,
+        driveId: drive.id,
+        usn: normalizedUsn,
+        studentName: studentRow.studentName || studentRow.name || '',
+        phone: formatWhatsAppPhone(studentRow.phone),
+        companyName: drive.companyName,
+        status: 'sent',
+        mode,
+        sentAt: new Date().toISOString(),
+        message: buildReminderMessage(studentRow, drive, deadlineInfo.daysLeft ?? 2)
+      }
+    }));
     showToast(
       'WhatsApp Reminder Recorded',
       `Marked WhatsApp reminder sent for ${studentRow.studentName || studentRow.usn}.`
@@ -240,60 +301,82 @@ export default function App() {
   };
 
   const handleSaveWhatsAppConfig = (cfg) => {
-    const saved = saveWhatsAppConfig(cfg);
-    setWhatsappConfig(saved);
+    const clean = {
+      webhookUrl: (cfg?.webhookUrl || '').trim(),
+      authToken: (cfg?.authToken || '').trim()
+    };
+    setWhatsappConfig(clean);
     showToast(
       'WhatsApp Settings Saved',
-      saved.webhookUrl
+      clean.webhookUrl
         ? 'Webhook connected. Pending reminders within 2 days will auto-send.'
         : 'Webhook cleared. Use Send WA links beside students to send manually.'
     );
-    if (saved.webhookUrl) {
-      runAutoWhatsAppForDrives(drives, allStudents, applications, saved);
+    if (clean.webhookUrl) {
+      runAutoWhatsAppForDrives(drives, allStudents, applications, clean);
     }
   };
 
-  const handleSyncStudents = (notifyOnDone = false) => {
+  const handleSyncStudents = async (notifyOnDone = false) => {
     setIsSyncingStudents(true);
     try {
-      const localStudents = Object.values(getStoredStudents());
-      setAllStudents(localStudents);
+      const { fetchedStudents } = await loadPortalData(currentRole === 'student' ? student?.usn : null);
       if (notifyOnDone) {
-        showToast('Records Refreshed', `Loaded ${localStudents.length} student record(s).`);
+        showToast('Records Refreshed', `Loaded ${fetchedStudents.length} student record(s) from Supabase.`);
       }
+    } catch (err) {
+      showToast('Sync Failed', err?.message || 'Unable to fetch records from Supabase.', 'error');
     } finally {
       setIsSyncingStudents(false);
     }
   };
 
   useEffect(() => {
-    if (isAuthenticated && currentRole === 'coordinator') {
-      const localStudents = Object.values(getStoredStudents());
-      setAllStudents(localStudents);
-      if (whatsappConfig?.webhookUrl) {
-        runAutoWhatsAppForDrives(drives, localStudents, applications, whatsappConfig);
+    let active = true;
+    checkSupabaseConnection().then(({ connected }) => {
+      if (active) {
+        setSupabaseStatus(connected ? 'connected' : 'disconnected');
       }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+
+    checkSupabaseConnection().then(({ connected }) => {
+      setSupabaseStatus(connected ? 'connected' : 'disconnected');
+    });
+
+    if (currentRole === 'coordinator') {
+      loadPortalData().then(({ fetchedDrives, fetchedStudents, fetchedApps }) => {
+        if (whatsappConfig?.webhookUrl) {
+          runAutoWhatsAppForDrives(fetchedDrives, fetchedStudents, fetchedApps, whatsappConfig);
+        }
+      });
+    } else if (currentRole === 'student' && student?.usn) {
+      loadPortalData(student.usn);
     }
-  }, [isAuthenticated, currentRole, drives.length]);
+  }, [isAuthenticated, currentRole]);
 
   // Auth Handlers
-  const handleLoginSuccess = (role, userData) => {
+  const handleLoginSuccess = async (role, userData) => {
+    savePersistedSession(role, userData);
     setCurrentRole(role);
     setIsAuthenticated(true);
-    setActiveSession(role, userData);
 
     if (role === 'student' && userData) {
       const fullStudent = { ...defaultStudent, ...userData };
       setStudent(fullStudent);
-      setAllStudents(Object.values(getStoredStudents()));
-      const studentResumes = getStoredResumes(fullStudent.usn);
-      setResumes(studentResumes);
+      await loadPortalData(fullStudent.usn);
       if (fullStudent.needsNameSetup || !fullStudent.name || fullStudent.name.trim() === '') {
         setStudentProfileModalOpen(true);
       }
     } else if (role === 'coordinator' && userData) {
       setAdminUser(userData);
-      setAllStudents(Object.values(getStoredStudents()));
+      await loadPortalData();
     }
 
     showToast(
@@ -303,49 +386,52 @@ export default function App() {
   };
 
   const handleLogout = () => {
-    clearActiveSession();
+    clearPersistedSession();
     setIsAuthenticated(false);
+    setCurrentRole('student');
     setStudent(defaultStudent);
     setAdminUser({ id: 'adm-001', name: 'Admin Officer', role: 'Placement Coordinator', department: 'Admin Portal' });
     setResumes([]);
+    setDrives([]);
+    setApplications([]);
+    setAllStudents([]);
     showToast('Signed Out', 'You have been safely signed out.');
   };
 
-  const handleSwitchRole = () => {
-    const nextRole = currentRole === 'student' ? 'coordinator' : 'student';
-    setCurrentRole(nextRole);
-    showToast(
-      'Switched Portal View',
-      `Now accessing portal as ${nextRole === 'student' ? 'Student' : 'Placement Coordinator'}.`
-    );
-  };
-
   // Student Actions
-  const handleSetDefaultResume = (resumeId) => {
-    if (student?.usn) {
-      const updated = setDefaultResumeForStudent(student.usn, resumeId);
-      setResumes(updated);
+  const handleSetDefaultResume = async (resumeId) => {
+    try {
+      if (student?.usn) {
+        const updated = await setDefaultResumeForStudent(student.usn, resumeId);
+        setResumes(updated);
+      }
+      const target = resumes.find(r => r.id === resumeId);
+      showToast(
+        'Default Resume Changed',
+        `"${target?.name}" is now your active default application resume.`
+      );
+    } catch (err) {
+      showToast('Update Failed', err?.message || 'Unable to set default resume.', 'error');
     }
-    const target = resumes.find(r => r.id === resumeId);
-    showToast(
-      'Default Resume Changed',
-      `"${target?.name}" is now your active default application resume.`
-    );
   };
 
-  const handleAddResume = (newResume) => {
-    if (student?.usn) {
-      const updated = saveResumeForStudent(student.usn, newResume);
-      setResumes(updated);
-    } else {
-      setResumes(prev => [...prev, newResume]);
+  const handleAddResume = async (newResume) => {
+    try {
+      if (student?.usn) {
+        const updated = await saveResumeForStudent(student.usn, newResume);
+        setResumes(updated);
+      } else {
+        setResumes(prev => [...prev, newResume]);
+      }
+      showToast(
+        newResume.source === 'created' ? 'Resume Created' : 'Resume Added',
+        newResume.source === 'created'
+          ? `"${newResume.name}" created and saved to your Resume Vault.`
+          : `"${newResume.name}" uploaded to your vault.`
+      );
+    } catch (err) {
+      showToast('Upload Failed', err?.message || 'Unable to save resume to Supabase.', 'error');
     }
-    showToast(
-      newResume.source === 'created' ? 'Resume Created' : 'Resume Added',
-      newResume.source === 'created'
-        ? `"${newResume.name}" created and saved to your Resume Vault.`
-        : `"${newResume.name}" uploaded to your vault.`
-    );
   };
 
   const handleDownloadResume = (resume) => {
@@ -353,60 +439,46 @@ export default function App() {
     showToast('Resume Downloaded', `"${resume.name}" downloaded as PDF.`);
   };
 
-  const handleDeleteResume = (resumeId) => {
-    const target = resumes.find(r => r.id === resumeId);
-    if (student?.usn) {
-      const updated = deleteResumeForStudent(student.usn, resumeId);
-      setResumes(updated);
-    } else {
-      setResumes(prev => prev.filter(r => r.id !== resumeId));
+  const handleDeleteResume = async (resumeId) => {
+    try {
+      const target = resumes.find(r => r.id === resumeId);
+      if (student?.usn) {
+        const updated = await deleteResumeForStudent(student.usn, resumeId);
+        setResumes(updated);
+      } else {
+        setResumes(prev => prev.filter(r => r.id !== resumeId));
+      }
+      if (selectedResumeToPreview?.id === resumeId) {
+        setPreviewResumeModalOpen(false);
+        setSelectedResumeToPreview(null);
+      }
+      showToast(
+        'Resume Deleted',
+        `"${target?.name || 'Resume'}" has been removed from your Resume Vault.`
+      );
+    } catch (err) {
+      showToast('Delete Failed', err?.message || 'Unable to delete resume.', 'error');
     }
-    if (selectedResumeToPreview?.id === resumeId) {
-      setPreviewResumeModalOpen(false);
-      setSelectedResumeToPreview(null);
-    }
-    showToast(
-      'Resume Deleted',
-      `"${target?.name || 'Resume'}" has been removed from your Resume Vault.`
-    );
   };
 
-  const handleSaveProfile = (updatedProfile) => {
-    const saved = saveStudentProfile({
-      ...student,
-      ...updatedProfile,
-      needsNameSetup: false
-    });
-    setStudent(saved);
-    setActiveSession('student', saved);
-    setAllStudents(Object.values(getStoredStudents()));
-
-    // Synchronize student name across applications in state & storage
-    const allApps = getStoredApplications();
-    const updatedApps = allApps.map(app => {
-      if (app.usn === saved.usn || app.studentId === saved.id) {
-        return {
-          ...app,
-          studentName: saved.name || app.studentName,
-          branch: saved.branch || app.branch,
-          cgpa: saved.cgpa !== undefined ? saved.cgpa : app.cgpa,
-          phone: saved.phone || app.phone,
-          email: saved.email || app.email
-        };
-      }
-      return app;
-    });
-    setApplications(updatedApps);
+  const handleSaveProfile = async (updatedProfile) => {
     try {
-      localStorage.setItem('campus_cadence_applications_db', JSON.stringify(updatedApps));
-    } catch (e) {
-      console.warn('Failed saving updated applications:', e);
-    }
+      const saved = await saveStudentProfile({
+        ...student,
+        ...updatedProfile,
+        needsNameSetup: false
+      });
+      setStudent(saved);
+      savePersistedSession('student', saved);
+      await loadPortalData(saved.usn);
 
-    showToast(
-      'Profile Saved',
-      'Your profile details have been saved permanently. Your name will be remembered for all future logins.'
-    );
+      showToast(
+        'Profile Saved',
+        'Your profile details have been saved to Supabase.'
+      );
+    } catch (err) {
+      showToast('Save Failed', err?.message || 'Unable to save profile to Supabase.', 'error');
+    }
   };
 
   const handleOpenApplyModal = (drive) => {
@@ -419,102 +491,120 @@ export default function App() {
     setOptOutModalOpen(true);
   };
 
-  const handleSubmitApplication = (driveId, attachedResume) => {
-    const targetDrive = drives.find(d => d.id === driveId);
+  const handleSubmitApplication = async (driveId, attachedResume) => {
+    try {
+      const targetDrive = drives.find(d => d.id === driveId);
 
-    const newApp = {
-      id: `app-${Date.now()}`,
-      driveId: driveId,
-      companyName: targetDrive?.companyName || 'Company',
-      studentId: student?.id,
-      studentName: student?.name,
-      usn: student?.usn,
-      branch: student?.branch,
-      cgpa: student?.cgpa,
-      backlogs: student?.activeBacklogs,
-      email: student?.email,
-      phone: student?.phone,
-      type: 'applied',
-      attachedResumeId: attachedResume.id,
-      attachedResumeName: attachedResume.name,
-      appliedDate: 'Just now',
-      status: 'Applied',
-      roundStage: 'Round 1 (Screening)',
-      history: [
-        { stage: 'Applied', date: 'Just now', note: `Attached ${attachedResume.name}` }
-      ]
-    };
+      const newApp = {
+        driveId: driveId,
+        companyName: targetDrive?.companyName || 'Company',
+        studentId: student?.id,
+        studentName: student?.name,
+        usn: student?.usn,
+        branch: student?.branch,
+        cgpa: student?.cgpa,
+        backlogs: student?.activeBacklogs,
+        email: student?.email,
+        phone: student?.phone,
+        type: 'applied',
+        attachedResumeId: attachedResume.id,
+        attachedResumeName: attachedResume.name,
+        status: 'Applied',
+        roundStage: 'Round 1 (Screening)',
+        history: [
+          { stage: 'Applied', date: new Date().toLocaleDateString(), note: `Attached ${attachedResume.name}` }
+        ]
+      };
 
-    const updated = saveApplication(newApp);
-    setApplications(updated);
-    showToast(
-      'Application Submitted',
-      `Successfully applied for ${targetDrive?.companyName} (${attachedResume.name})`
-    );
-  };
-
-  const handleSubmitOptOut = (driveId, reason, remarks) => {
-    const targetDrive = drives.find(d => d.id === driveId);
-
-    const optOutRecord = {
-      id: `app-${Date.now()}`,
-      driveId: driveId,
-      companyName: targetDrive?.companyName || 'Company',
-      studentId: student?.id,
-      studentName: student?.name,
-      usn: student?.usn,
-      branch: student?.branch,
-      cgpa: student?.cgpa,
-      backlogs: student?.activeBacklogs,
-      email: student?.email,
-      phone: student?.phone,
-      type: 'opt_out',
-      optOutReason: reason,
-      optOutRemarks: remarks,
-      appliedDate: 'Just now',
-      status: 'Opted Out',
-      roundStage: 'N/A',
-      history: [
-        { stage: 'Opted Out', date: 'Just now', note: `Reason: ${reason}` }
-      ]
-    };
-
-    const updated = saveApplication(optOutRecord);
-    setApplications(updated);
-    showToast(
-      'Opt-Out Confirmed',
-      `Recorded opt-out for ${targetDrive?.companyName} (${reason}).`,
-      'opt_out'
-    );
-  };
-
-  const handleResetResponse = (driveId) => {
-    const updated = removeApplication(driveId, student?.usn);
-    setApplications(updated);
-    showToast('Decision Reset', 'You can now submit a fresh application or opt-out.');
-  };
-
-  // Coordinator Actions
-  const handleAddDrive = (newDrive) => {
-    const updated = saveDrive(newDrive);
-    setDrives(updated);
-    setSelectedCoordinatorDriveId(newDrive.id);
-    showToast(
-      'Drive Published',
-      `"${newDrive.companyName}" (${newDrive.role}) posted for students.`
-    );
-    if (whatsappConfig?.webhookUrl) {
-      runAutoWhatsAppForDrives([newDrive], allStudents, applications, whatsappConfig);
+      const updated = await saveApplication(newApp);
+      setApplications(enrichApplications(updated, allStudents, drives, resumes));
+      showToast(
+        'Application Submitted',
+        `Successfully applied for ${targetDrive?.companyName} (${attachedResume.name})`
+      );
+    } catch (err) {
+      showToast('Application Failed', err?.message || 'Unable to submit application.', 'error');
     }
   };
 
-  const handleUpdateRoundStatus = (driveId, studentUsns, newStatus) => {
-    const updated = updateApplicationStatuses(driveId, studentUsns, newStatus);
-    setApplications(updated);
-    showToast(
-      'Round Updated',
-      `Advanced ${studentUsns.length} student(s) to "${newStatus}"`
-    );
+  const handleSubmitOptOut = async (driveId, reason, remarks) => {
+    try {
+      const targetDrive = drives.find(d => d.id === driveId);
+
+      const optOutRecord = {
+        driveId: driveId,
+        companyName: targetDrive?.companyName || 'Company',
+        studentId: student?.id,
+        studentName: student?.name,
+        usn: student?.usn,
+        branch: student?.branch,
+        cgpa: student?.cgpa,
+        backlogs: student?.activeBacklogs,
+        email: student?.email,
+        phone: student?.phone,
+        type: 'opt_out',
+        optOutReason: reason,
+        optOutRemarks: remarks,
+        status: 'Opted-Out',
+        roundStage: 'N/A',
+        history: [
+          { stage: 'Opted-Out', date: new Date().toLocaleDateString(), note: `Reason: ${reason}` }
+        ]
+      };
+
+      const updated = await saveApplication(optOutRecord);
+      setApplications(enrichApplications(updated, allStudents, drives, resumes));
+      showToast(
+        'Opt-Out Confirmed',
+        `Recorded opt-out for ${targetDrive?.companyName} (${reason}).`,
+        'opt_out'
+      );
+    } catch (err) {
+      showToast('Opt-Out Failed', err?.message || 'Unable to save opt-out.', 'error');
+    }
+  };
+
+  const handleResetResponse = async (driveId) => {
+    try {
+      const updated = await removeApplication(driveId, student?.usn);
+      setApplications(enrichApplications(updated, allStudents, drives, resumes));
+      showToast('Decision Reset', 'You can now submit a fresh application or opt-out.');
+    } catch (err) {
+      showToast('Reset Failed', err?.message || 'Unable to reset decision.', 'error');
+    }
+  };
+
+  // Coordinator Actions
+  const handleAddDrive = async (newDrive) => {
+    try {
+      const updated = await saveDrive(newDrive);
+      setDrives(updated);
+      if (updated[0]?.id) {
+        setSelectedCoordinatorDriveId(updated[0].id);
+      }
+      showToast(
+        'Drive Published',
+        `"${newDrive.companyName}" (${newDrive.role}) posted for students.`
+      );
+      if (whatsappConfig?.webhookUrl && updated[0]) {
+        runAutoWhatsAppForDrives([updated[0]], allStudents, applications, whatsappConfig);
+      }
+    } catch (err) {
+      showToast('Publish Failed', err?.message || 'Unable to publish drive to Supabase.', 'error');
+    }
+  };
+
+  const handleUpdateRoundStatus = async (driveId, studentUsns, newStatus) => {
+    try {
+      const updated = await updateApplicationStatuses(driveId, studentUsns, newStatus);
+      setApplications(enrichApplications(updated, allStudents, drives, resumes));
+      showToast(
+        'Round Updated',
+        `Advanced ${studentUsns.length} student(s) to "${newStatus}"`
+      );
+    } catch (err) {
+      showToast('Update Failed', err?.message || 'Unable to update round progression.', 'error');
+    }
   };
 
   // Student Counts
@@ -545,7 +635,6 @@ export default function App() {
       {/* Header Navbar */}
       <Navbar
         currentRole={currentRole}
-        onSwitchRole={handleSwitchRole}
         student={student}
         adminUser={adminUser}
         onLogout={handleLogout}
@@ -761,7 +850,32 @@ export default function App() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                    supabaseStatus === 'connected'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : supabaseStatus === 'disconnected'
+                        ? 'bg-red-50 text-red-700 border-red-200'
+                        : 'bg-sand-100 text-charcoal-500 border-border-subtle'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      supabaseStatus === 'connected'
+                        ? 'bg-emerald-500'
+                        : supabaseStatus === 'disconnected'
+                          ? 'bg-red-500'
+                          : 'bg-charcoal-400'
+                    }`}
+                  />
+                  {supabaseStatus === 'connected'
+                    ? 'Supabase: Connected'
+                    : supabaseStatus === 'disconnected'
+                      ? 'Supabase: Disconnected'
+                      : 'Supabase: Checking...'}
+                </span>
+
                 <button
                   onClick={() => setRoundProgressionModalOpen(true)}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-charcoal-700 bg-white hover:bg-sand-100 border border-border-subtle shadow-subtle"
@@ -894,7 +1008,7 @@ export default function App() {
       {/* Footer */}
       <footer className="border-t border-border-subtle bg-surface/60 py-4 text-center text-xs text-charcoal-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>RajaRajeswari College of Engineering (RRCE), Mysore Road, Bengaluru</span>
+          <span>RajaRajeswari College of Engineering, Mysore Road, Bengaluru</span>
           <span className="text-charcoal-400">Department of Training & Placement • placement@rrce.org</span>
         </div>
       </footer>

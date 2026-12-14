@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { 
-  GraduationCap, 
   ShieldCheck, 
   UserCheck, 
   Bell, 
@@ -10,7 +9,6 @@ import {
 
 export default function Navbar({ 
   currentRole, 
-  onSwitchRole, 
   student, 
   adminUser, 
   onLogout, 
@@ -27,13 +25,15 @@ export default function Navbar({
           
           {/* Logo & College Cell Identity */}
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-sage-600 text-white flex items-center justify-center shadow-subtle flex-shrink-0">
-              <GraduationCap className="w-5 h-5" />
-            </div>
+            <img
+              src="/rrce-logo.png"
+              alt="RajaRajeswari College of Engineering Logo"
+              className="h-9 w-auto object-contain flex-shrink-0"
+            />
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-bold text-base sm:text-lg tracking-tight text-charcoal">
-                  RajaRajeswari College of Engineering (RRCE)
+                  RajaRajeswari College of Engineering
                 </span>
               </div>
               <p className="text-[11px] text-charcoal-500 hidden sm:block">
@@ -42,23 +42,17 @@ export default function Navbar({
             </div>
           </div>
 
-          {/* Center Identity Pill */}
-          <div className="hidden md:flex items-center">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sand-100 border border-border-subtle text-xs text-charcoal">
-              <span className="w-2 h-2 rounded-full bg-sage-600" />
-              {currentRole === 'student' ? (
-                <span>
-                  <strong>{student?.name || 'Complete Profile'}</strong>
-                  {student?.usn && <span className="font-mono text-charcoal-500"> ({student.usn})</span>}
-                  {student?.branch && <span> • {student.branch}</span>}
-                </span>
-              ) : (
+          {/* Center Identity Pill (Admin only) */}
+          {currentRole === 'coordinator' && (
+            <div className="hidden md:flex items-center">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sand-100 border border-border-subtle text-xs text-charcoal">
+                <span className="w-2 h-2 rounded-full bg-sage-600" />
                 <span>
                   <strong>{adminUser?.name || 'Admin Officer'}</strong> • {adminUser?.department || 'Admin Portal'}
                 </span>
-              )}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Right Action Controls */}
           <div className="flex items-center gap-2 sm:gap-3">

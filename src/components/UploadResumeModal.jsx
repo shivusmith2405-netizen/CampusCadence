@@ -5,6 +5,7 @@ export default function UploadResumeModal({ isOpen, onClose, onAddResume }) {
   const [fileName, setFileName] = useState('');
   const [fileSizeStr, setFileSizeStr] = useState('');
   const [fileDataUrl, setFileDataUrl] = useState('');
+  const [rawFile, setRawFile] = useState(null);
   const [category, setCategory] = useState('Full-Stack & Web Engineering');
   const [tagInput, setTagInput] = useState('');
   const [tags, setTags] = useState([]);
@@ -17,6 +18,7 @@ export default function UploadResumeModal({ isOpen, onClose, onAddResume }) {
     setFileName('');
     setFileSizeStr('');
     setFileDataUrl('');
+    setRawFile(null);
     setCategory('Full-Stack & Web Engineering');
     setTagInput('');
     setTags([]);
@@ -27,6 +29,7 @@ export default function UploadResumeModal({ isOpen, onClose, onAddResume }) {
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
     if (file) {
+      setRawFile(file);
       setFileName(file.name);
       const sizeKb = Math.round(file.size / 1024);
       setFileSizeStr(sizeKb > 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${sizeKb} KB`);
@@ -74,6 +77,7 @@ export default function UploadResumeModal({ isOpen, onClose, onAddResume }) {
       downloads: 0,
       fileType: 'application/pdf',
       source: 'uploaded',
+      rawFile: rawFile || undefined,
       fileDataUrl: fileDataUrl || undefined,
       summary: summary.trim() || `Candidate resume tailored for ${category} roles.`
     };

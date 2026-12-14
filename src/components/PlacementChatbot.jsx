@@ -70,7 +70,7 @@ How can I assist you with your campus placements today?`,
       .map(a => `- ${a.companyName}: Status "${a.status}", Attached "${a.attachedResumeName || 'N/A'}", Type: ${a.type}`)
       .join('\n');
 
-    return `You are the official Campus Placement Assistant for the Training & Placement Cell at M.S. Ramaiah Institute of Technology (MSRIT), Bengaluru.
+    return `You are the official Campus Placement Assistant for the Training & Placement Cell at RajaRajeswari College of Engineering, Bengaluru.
 You are powered by the Qwen 3.8-27B model running on Groq fast inference.
 
 Current User Context:
@@ -99,6 +99,147 @@ Guidelines for your answers:
 4. Keep responses crisp, well-formatted with markdown bullets, professional, supportive, and friendly.`;
   };
 
+  const evaluateDriveEligibility = (drive) => {
+    const hasCgpa = student?.cgpa !== '' && student?.cgpa !== null && student?.cgpa !== undefined && !Number.isNaN(Number(student.cgpa));
+    const stuCgpa = hasCgpa ? Number(student.cgpa) : null;
+    const stuBacklogs = Number(student?.activeBacklogs ?? 0);
+    const stuBranch = student?.branch || '';
+
+    const minCgpa = Number(drive?.minCgpa ?? 0);
+    const maxBacklogs = Number(drive?.maxBacklogs ?? 0);
+    const allowedBranches = Array.isArray(drive?.allowedBranches) ? drive.allowedBranches : [];
+
+    const reasons = [];
+    if (!hasCgpa) {
+      reasons.push(`CGPA not set in your profile (cutoff is ${minCgpa})`);
+    } else if (stuCgpa < minCgpa) {
+      reasons.push(`CGPA ${stuCgpa} is below cutoff ${minCgpa}`);
+    }
+    if (stuBacklogs > maxBacklogs) {
+      reasons.push(`${stuBacklogs} active backlog(s) exceeds max ${maxBacklogs}`);
+    }
+    if (allowedBranches.length > 0 && stuBranch && !allowedBranches.includes(stuBranch)) {
+      reasons.push(`Branch ${stuBranch} is not in [${allowedBranches.join(', ')}]`);
+    }
+
+    return {
+      eligible: reasons.length === 0,
+      hasCgpa,
+      reasons
+    };
+  };
+
+  const generateLocalPlacementReply = (query) => {
+    const q = query.toLowerCase();
+    const stuName = student?.name || 'Student';
+    const stuBranch = student?.branch || 'Not set';
+    const stuCgpa = student?.cgpa !== '' && student?.cgpa !== null && student?.cgpa !== undefined
+      ? student.cgpa
+      : 'Not set';
+    const stuBacklogs = student?.activeBacklogs ?? 0;
+    const safeDrives = Array.isArray(drives) ? drives : [];
+    const safeResumes = Array.isArray(resumes) ? resumes : [];
+    const safeApps = (Array.isArray(applications) ? applications : []).filter(
+      (a) => a.studentId === student?.id || a.usn?.toUpperCase() === student?.usn?.toUpperCase()
+    );
+
+    // 1. Check if query mentions a specific company from live drives
+    const matchedDrive = safeDrives.find((d) =>
+      d.companyName && q.includes(d.companyName.toLowerCase())
+    );
+
+    if (matchedDrive) {
+      const check = evaluateDriveEligibility(matchedDrive);
+      const bestResume = safeResumes.find((r) => r.isDefault) || safeResumes[0];
+      return [
+        `**${matchedDrive.companyName} — ${matchedDrive.role}**`,
+        `• **Package**: ${matchedDrive.package || 'As per company norms'}`,
+        `• **Cutoff**: ${matchedDrive.minCgpa ?? 0} CGPA | Max Backlogs: ${matchedDrive.maxBacklogs ?? 0} | Branches: ${(matchedDrive.allowedBranches || []).join(', ') || 'All'}`,
+        `• **Deadline**: ${matchedDrive.deadline || 'TBD'}`,
+        '',
+        check.eligible
+          ? `✅ **You are eligible** (${stuBranch}, CGPA **${stuCgpa}**, **${stuBacklogs}** backlogs).${bestResume ? ` Recommended resume: **${bestResume.name}**.` : ' Upload a resume in Resume Vault to apply.'}`
+          : `⚠️ **Not currently eligible**: ${check.reasons.join('; ')}.${!check.hasCgpa ? ' Update your CGPA in your Student Profile first.' : ''}`
+      ].join('\n');
+    }
+
+    // 2. Resume questions
+    if (q.includes('resume') || q.includes('cv') || q.includes('vault')) {
+      if (safeResumes.length === 0) {
+        return `You currently have **0 resumes** in your Resume Vault. Go to the **Resume Vault** tab to upload a PDF or build an ATS-friendly resume.`;
+      }
+      const list = safeResumes
+        .map((r) => `• **${r.name}** (${(r.tags || [r.tag || 'Tech']).join(', ')})${r.isDefault ? ' — *Default*' : ''}`)
+        .join('\n');
+      return `You have **${safeResumes.length} resume(s)** in your Resume Vault:\n${list}`;
+    }
+
+    // 3. Application status questions
+    if (q.includes('application') || q.includes('applied') || q.includes('status') || q.includes('opt')) {
+      if (safeApps.length === 0) {
+        return `You haven't submitted any applications or opt-outs yet. Check the **Campus Drives** tab to apply for eligible drives.`;
+      }
+      const list = safeApps
+        .map((a) => `• **${a.companyName}**: ${a.status} (Stage: ${a.roundStage || 'Applied'})`)
+        .join('\n');
+      return `Your current placement submissions (${safeApps.length}):\n${list}`;
+    }
+
+    // 4. Eligible drives / general drives query
+    if (q.includes('eligible') || q.includes('drive') || q.includes('apply') || q.includes('compan') || q.includes('cutoff')) {
+      if (safeDrives.length === 0) {
+        return `There are currently **0 active drives** posted in Supabase. Check back soon or contact the Training & Placement Cell.`;
+      }
+      const eligibleDrives = [];
+      const otherDrives = [];
+      for (const d of safeDrives) {
+        const res = evaluateDriveEligibility(d);
+        if (res.eligible) eligibleDrives.push(d);
+        else otherDrives.push({ d, reasons: res.reasons });
+      }
+
+      const lines = [
+        `**Live Eligibility Summary for ${stuName}** (${stuBranch} | CGPA: **${stuCgpa}** | Backlogs: **${stuBacklogs}**):`
+      ];
+      if (eligibleDrives.length > 0) {
+        lines.push(`\n✅ **Eligible Drives (${eligibleDrives.length})**:`);
+        eligibleDrives.forEach((d) => {
+          lines.push(`• **${d.companyName}** — ${d.role} (${d.package || 'TBD'}, Cutoff ${d.minCgpa} CGPA, Deadline: ${d.deadline || 'TBD'})`);
+        });
+      } else {
+        lines.push(`\n⚠️ **No eligible drives matched right now.**`);
+      }
+      if (otherDrives.length > 0) {
+        lines.push(`\n📋 **Other Active Drives (${otherDrives.length})**:`);
+        otherDrives.slice(0, 5).forEach(({ d, reasons }) => {
+          lines.push(`• **${d.companyName}** (${d.role}) — ${reasons[0]}`);
+        });
+      }
+      return lines.join('\n');
+    }
+
+    // 5. Prep tips
+    if (q.includes('prep') || q.includes('tip') || q.includes('interview') || q.includes('coding')) {
+      return [
+        `**Placement Prep Tips for ${stuBranch}:**`,
+        `• **DSA & Coding**: Practice arrays, strings, trees, graphs, and DP daily; focus on clean time/space complexity.`,
+        `• **Core CS**: Revise DBMS (SQL joins, normalization), OS (threads, deadlocks), CN (HTTP/TCP), and OOPs.`,
+        `• **Resume**: Keep 1-page tailored resumes in your **Resume Vault** and be ready to explain every project end-to-end.`
+      ].join('\n');
+    }
+
+    // 6. Default helpful summary
+    return [
+      `Hi **${stuName}**! Here is your live placement snapshot:`,
+      `• **Profile**: ${stuBranch} | CGPA: **${stuCgpa}** | Active Backlogs: **${stuBacklogs}**`,
+      `• **Active Drives**: **${safeDrives.length}** posted`,
+      `• **Resume Vault**: **${safeResumes.length}** resume(s) saved`,
+      `• **My Submissions**: **${safeApps.length}** application/opt-out record(s)`,
+      '',
+      `Try asking: *"Which drives can I apply for?"*, *"How many resumes do I have?"*, or *"Am I eligible for [Company Name]?"*`
+    ].join('\n');
+  };
+
   const handleSendMessage = async (textToSend = null) => {
     const text = (textToSend || inputMessage).trim();
     if (!text || isLoading) return;
@@ -117,6 +258,26 @@ Guidelines for your answers:
     setMessages(newMessages);
     setInputMessage('');
     setIsLoading(true);
+
+    const hasValidGroqKey =
+      Boolean(GROQ_API_KEY) &&
+      GROQ_API_KEY.trim() !== '' &&
+      GROQ_API_KEY.trim() !== 'your_groq_api_key_here';
+
+    if (!hasValidGroqKey) {
+      const localReply = generateLocalPlacementReply(text);
+      setMessages([
+        ...newMessages,
+        {
+          id: `msg-${Date.now()}`,
+          role: 'assistant',
+          content: localReply,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }
+      ]);
+      setIsLoading(false);
+      return;
+    }
 
     try {
       // Build conversation payload for Groq OpenAI-compatible chat completions API
@@ -148,7 +309,7 @@ Guidelines for your answers:
       }
 
       const data = await response.json();
-      const assistantReply = data.choices?.[0]?.message?.content || 'I could not generate a response. Please try again.';
+      const assistantReply = data.choices?.[0]?.message?.content || generateLocalPlacementReply(text);
 
       setMessages([
         ...newMessages,
@@ -160,15 +321,15 @@ Guidelines for your answers:
         }
       ]);
     } catch (err) {
-      console.error('Chatbot Groq API Error:', err);
+      console.warn('Groq API unavailable, using local placement assistant engine:', err?.message);
+      const fallbackReply = generateLocalPlacementReply(text);
       setMessages([
         ...newMessages,
         {
-          id: `msg-err-${Date.now()}`,
+          id: `msg-${Date.now()}`,
           role: 'assistant',
-          content: `⚠️ **Connection Error**: ${err.message || 'Unable to connect to Groq API'}. Please verify your connection or try again.`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          isError: true
+          content: fallbackReply,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         }
       ]);
     } finally {

@@ -143,7 +143,7 @@ function buildPdfBlobFromResume(resume, student) {
 
   // Education
   drawSectionHeading('Education');
-  drawParagraph(`B.E. in ${branchFull} - RajaRajeswari College of Engineering (RRCE), Bengaluru`, 10, 0, true);
+  drawParagraph(`B.E. in ${branchFull} - RajaRajeswari College of Engineering, Bengaluru`, 10, 0, true);
   const eduScores = [
     cgpa !== '' && cgpa !== undefined ? `CGPA: ${cgpa} / 10.0` : '',
     tenth ? `10th: ${tenth}%` : '',
