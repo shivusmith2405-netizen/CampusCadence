@@ -602,6 +602,8 @@ export const updateApplicationStatuses = async (driveId, studentUsns, newStatus)
 const AUTH_SESSION_KEY = 'campus_cadence_auth_session';
 const REMEMBER_STUDENT_KEY = 'campus_cadence_remember_student_usn';
 const REMEMBER_ADMIN_KEY = 'campus_cadence_remember_admin_id';
+const REMEMBER_STUDENT_CREDS_KEY = 'campus_cadence_remember_student_creds';
+const REMEMBER_ADMIN_CREDS_KEY = 'campus_cadence_remember_admin_creds';
 
 export const getPersistedSession = () => {
   if (typeof window === 'undefined') return null;
@@ -644,27 +646,48 @@ export const clearPersistedSession = () => {
   }
 };
 
-export const getRememberedLoginId = (portal) => {
-  if (typeof window === 'undefined') return '';
+export const getRememberedCredentials = (portal) => {
+  if (typeof window === 'undefined') return { identifier: '', password: '' };
   try {
-    const key = portal === 'admin' ? REMEMBER_ADMIN_KEY : REMEMBER_STUDENT_KEY;
-    return window.localStorage.getItem(key) || '';
+    const credsKey = portal === 'admin' ? REMEMBER_ADMIN_CREDS_KEY : REMEMBER_STUDENT_CREDS_KEY;
+    const legacyKey = portal === 'admin' ? REMEMBER_ADMIN_KEY : REMEMBER_STUDENT_KEY;
+    const raw = window.localStorage.getItem(credsKey);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        identifier: parsed?.identifier || '',
+        password: parsed?.password ? atob(parsed.password) : ''
+      };
+    }
+    return {
+      identifier: window.localStorage.getItem(legacyKey) || '',
+      password: ''
+    };
   } catch {
-    return '';
+    return { identifier: '', password: '' };
   }
 };
 
-export const setRememberedLoginId = (portal, identifier, remember) => {
+export const setRememberedCredentials = (portal, identifier, password, remember) => {
   if (typeof window === 'undefined') return;
   try {
-    const key = portal === 'admin' ? REMEMBER_ADMIN_KEY : REMEMBER_STUDENT_KEY;
+    const credsKey = portal === 'admin' ? REMEMBER_ADMIN_CREDS_KEY : REMEMBER_STUDENT_CREDS_KEY;
+    const legacyKey = portal === 'admin' ? REMEMBER_ADMIN_KEY : REMEMBER_STUDENT_KEY;
     if (remember && identifier && identifier.trim()) {
-      window.localStorage.setItem(key, identifier.trim());
+      window.localStorage.setItem(
+        credsKey,
+        JSON.stringify({
+          identifier: identifier.trim(),
+          password: password ? btoa(password) : ''
+        })
+      );
+      window.localStorage.setItem(legacyKey, identifier.trim());
     } else {
-      window.localStorage.removeItem(key);
+      window.localStorage.removeItem(credsKey);
+      window.localStorage.removeItem(legacyKey);
     }
   } catch (e) {
-    console.warn('Failed to update remembered login ID:', e);
+    console.warn('Failed to update remembered credentials:', e);
   }
 };
 

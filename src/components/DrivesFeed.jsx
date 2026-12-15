@@ -69,10 +69,10 @@ export default function DrivesFeed({
 
     if (!matchesSearch) return false;
 
-    if (filterMode === 'eligible') return eligibility.eligible;
+    if (filterMode === 'eligible') return !app && eligibility.eligible;
     if (filterMode === 'applied') return app && app.type === 'applied';
     if (filterMode === 'opt_out') return app && app.type === 'opt_out';
-    return true;
+    return !app;
   });
 
   return (
@@ -84,8 +84,8 @@ export default function DrivesFeed({
         {/* Filter Pills */}
         <div className="flex flex-wrap items-center gap-1.5 p-1 bg-sand-100 rounded-xl border border-border-subtle">
           {[
-            { id: 'all', label: 'All Companies', count: drives.length },
-            { id: 'eligible', label: 'Eligible for Me', count: drives.filter(d => getEligibility(d).eligible).length },
+            { id: 'all', label: 'All Companies', count: drives.filter(d => !getStudentApplication(d.id)).length },
+            { id: 'eligible', label: 'Eligible for Me', count: drives.filter(d => !getStudentApplication(d.id) && getEligibility(d).eligible).length },
             { id: 'applied', label: 'Applied', count: applications.filter(a => ((student?.id && a.studentId === student.id) || (student?.usn && a.usn === student.usn)) && a.type === 'applied').length },
             { id: 'opt_out', label: 'Opted Out', count: applications.filter(a => ((student?.id && a.studentId === student.id) || (student?.usn && a.usn === student.usn)) && a.type === 'opt_out').length },
           ].map(tab => (

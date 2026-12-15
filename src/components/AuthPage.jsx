@@ -17,8 +17,8 @@ import {
   registerStudent, 
   authenticateAdmin, 
   registerAdmin,
-  getRememberedLoginId,
-  setRememberedLoginId
+  getRememberedCredentials,
+  setRememberedCredentials
 } from '../utils/storage';
 
 export default function AuthPage({ onLoginSuccess }) {
@@ -27,9 +27,10 @@ export default function AuthPage({ onLoginSuccess }) {
   const [showPassword, setShowPassword] = useState(false);
 
   // Student Login Fields
-  const [studentLoginId, setStudentLoginId] = useState(() => getRememberedLoginId('student'));
-  const [studentPassword, setStudentPassword] = useState('');
-  const [rememberStudent, setRememberStudent] = useState(() => Boolean(getRememberedLoginId('student')));
+  const savedStudentCreds = getRememberedCredentials('student');
+  const [studentLoginId, setStudentLoginId] = useState(() => savedStudentCreds.identifier);
+  const [studentPassword, setStudentPassword] = useState(() => savedStudentCreds.password);
+  const [rememberStudent, setRememberStudent] = useState(() => Boolean(savedStudentCreds.identifier));
 
   // Student Register Fields
   const [studentRegName, setStudentRegName] = useState('');
@@ -39,9 +40,10 @@ export default function AuthPage({ onLoginSuccess }) {
   const [studentRegPassword, setStudentRegPassword] = useState('');
 
   // Admin Login Fields
-  const [adminLoginId, setAdminLoginId] = useState(() => getRememberedLoginId('admin'));
-  const [adminPassword, setAdminPassword] = useState('');
-  const [rememberAdmin, setRememberAdmin] = useState(() => Boolean(getRememberedLoginId('admin')));
+  const savedAdminCreds = getRememberedCredentials('admin');
+  const [adminLoginId, setAdminLoginId] = useState(() => savedAdminCreds.identifier);
+  const [adminPassword, setAdminPassword] = useState(() => savedAdminCreds.password);
+  const [rememberAdmin, setRememberAdmin] = useState(() => Boolean(savedAdminCreds.identifier));
 
   // Admin Register Fields
   const [adminRegName, setAdminRegName] = useState('');
@@ -72,7 +74,7 @@ export default function AuthPage({ onLoginSuccess }) {
         }
 
         const loggedInStudent = await authenticateStudent(enteredUsn, studentPassword);
-        setRememberedLoginId('student', enteredUsn, rememberStudent);
+        setRememberedCredentials('student', enteredUsn, studentPassword, rememberStudent);
         onLoginSuccess('student', loggedInStudent);
       } else {
         const trimmedName = studentRegName.trim();
@@ -140,7 +142,7 @@ export default function AuthPage({ onLoginSuccess }) {
         }
 
         const loggedInAdmin = await authenticateAdmin(cleanId, adminPassword);
-        setRememberedLoginId('admin', cleanId, rememberAdmin);
+        setRememberedCredentials('admin', cleanId, adminPassword, rememberAdmin);
         onLoginSuccess('coordinator', loggedInAdmin);
       } else {
         if (!adminRegName.trim() || !adminRegEmail.trim() || !adminRegPassword) {
@@ -313,6 +315,8 @@ export default function AuthPage({ onLoginSuccess }) {
                       <Hash className="w-3.5 h-3.5 text-charcoal-400 absolute left-3 top-2.5 pointer-events-none" />
                       <input
                         type="text"
+                        name="usn"
+                        autoComplete="username"
                         required
                         placeholder="e.g. 1RR24IS071"
                         value={studentLoginId}
@@ -336,6 +340,8 @@ export default function AuthPage({ onLoginSuccess }) {
                       <Lock className="w-3.5 h-3.5 text-charcoal-400 absolute left-3 top-2.5 pointer-events-none" />
                       <input
                         type={showPassword ? 'text' : 'password'}
+                        name="password"
+                        autoComplete="current-password"
                         required
                         value={studentPassword}
                         onChange={(e) => setStudentPassword(e.target.value)}
@@ -358,7 +364,7 @@ export default function AuthPage({ onLoginSuccess }) {
                       onChange={(e) => setRememberStudent(e.target.checked)}
                       className="w-3.5 h-3.5 rounded border-border-subtle text-sage-600 focus:ring-sage-500"
                     />
-                    <span>Remember me (save USN on this device)</span>
+                    <span>Remember me (save USN &amp; password on this device)</span>
                   </label>
                 </>
               ) : (
@@ -380,6 +386,8 @@ export default function AuthPage({ onLoginSuccess }) {
                       <label className="block font-semibold text-charcoal mb-1">USN *</label>
                       <input
                         type="text"
+                        name="usn"
+                        autoComplete="username"
                         required
                         placeholder="e.g. 1RR24IS071"
                         value={studentRegUsn}
@@ -459,6 +467,8 @@ export default function AuthPage({ onLoginSuccess }) {
                       <User className="w-3.5 h-3.5 text-charcoal-400 absolute left-3 top-2.5 pointer-events-none" />
                       <input
                         type="text"
+                        name="adminId"
+                        autoComplete="username"
                         required
                         placeholder="e.g. RRCE-ADMIN"
                         value={adminLoginId}
@@ -476,6 +486,8 @@ export default function AuthPage({ onLoginSuccess }) {
                       <Lock className="w-3.5 h-3.5 text-charcoal-400 absolute left-3 top-2.5 pointer-events-none" />
                       <input
                         type={showPassword ? 'text' : 'password'}
+                        name="adminPassword"
+                        autoComplete="current-password"
                         required
                         value={adminPassword}
                         onChange={(e) => setAdminPassword(e.target.value)}
@@ -498,7 +510,7 @@ export default function AuthPage({ onLoginSuccess }) {
                       onChange={(e) => setRememberAdmin(e.target.checked)}
                       className="w-3.5 h-3.5 rounded border-border-subtle text-sage-600 focus:ring-sage-500"
                     />
-                    <span>Remember me (save Admin ID on this device)</span>
+                    <span>Remember me (save Admin ID &amp; password on this device)</span>
                   </label>
                 </>
               ) : (
