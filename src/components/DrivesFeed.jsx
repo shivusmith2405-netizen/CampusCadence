@@ -79,10 +79,10 @@ export default function DrivesFeed({
     <div className="space-y-4">
       
       {/* Top Filter & Search Bar */}
-      <div className="bg-surface rounded-2xl border border-border-subtle p-3.5 sm:p-4 shadow-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-light-surface-container-lowest rounded-md border border-light-outline-variant p-gutter-md shadow-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         
         {/* Filter Pills */}
-        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-sand-100 rounded-xl border border-border-subtle">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-light-surface-container-low rounded-full border border-light-outline-variant">
           {[
             { id: 'all', label: 'All Companies', count: drives.filter(d => !getStudentApplication(d.id)).length },
             { id: 'eligible', label: 'Eligible for Me', count: drives.filter(d => !getStudentApplication(d.id) && getEligibility(d).eligible).length },
@@ -92,15 +92,15 @@ export default function DrivesFeed({
             <button
               key={tab.id}
               onClick={() => setFilterMode(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 ${
+              className={`px-gutter-md py-1 rounded-full font-label text-label-sm transition-all flex items-center gap-1.5 ${
                 filterMode === tab.id
-                  ? 'bg-surface text-charcoal shadow-subtle border border-border-subtle'
-                  : 'text-charcoal-600 hover:text-charcoal'
+                  ? 'bg-light-primary text-light-on-primary shadow-subtle'
+                  : 'text-light-on-surface-variant hover:text-light-on-surface'
               }`}
             >
               <span>{tab.label}</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                filterMode === tab.id ? 'bg-sand-200 text-charcoal-800 font-bold' : 'bg-sand-200 text-charcoal-500'
+              <span className={`font-mono text-[10px] px-1.5 rounded-full ${
+                filterMode === tab.id ? 'bg-light-on-primary/20 text-light-on-primary font-bold' : 'bg-light-surface-container text-light-on-surface-variant'
               }`}>
                 {tab.count}
               </span>
@@ -110,13 +110,13 @@ export default function DrivesFeed({
 
         {/* Search */}
         <div className="relative w-full sm:w-64">
-          <Search className="w-3.5 h-3.5 text-charcoal-400 absolute left-3 top-2.5 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-light-on-surface-variant absolute left-3 top-2.5 pointer-events-none" />
           <input
             type="text"
             placeholder="Search company, job role..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-border-subtle bg-sand-50 focus:bg-white text-xs text-charcoal placeholder-charcoal-400"
+            className="w-full pl-8 pr-3 py-1.5 rounded-full border border-light-outline-variant bg-light-surface-container-low focus:bg-light-surface-container-lowest text-xs text-light-on-surface placeholder-light-on-surface-variant"
           />
         </div>
 
@@ -155,27 +155,27 @@ export default function DrivesFeed({
                     
                     {/* Left: Company Logo Initials & Role Details */}
                     <div className="flex items-start gap-3.5">
-                      <div className="w-11 h-11 rounded-xl bg-sand-100 border border-border-subtle flex items-center justify-center font-bold text-sm text-charcoal flex-shrink-0">
-                        {drive.companyLogo}
+                      <div className="w-10 h-10 rounded-full bg-light-surface-container-low border border-light-outline-variant flex items-center justify-center font-headline text-title-md text-light-on-surface flex-shrink-0">
+                        {drive.companyLogo || drive.companyLogoInitials}
                       </div>
 
                       <div className="space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-base font-bold text-charcoal">
+                          <h3 className="font-title text-title-md text-light-on-surface">
                             {drive.companyName}
                           </h3>
 
                           {eligibility.eligible ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-sage-50 text-sage-800 border border-sage-200">
-                              <CheckCircle2 className="w-3 h-3 text-sage-600" />
+                            <span className="inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full font-label text-label-sm bg-light-secondary-container text-plum-deep border border-blush-clay">
+                              <CheckCircle2 className="w-3 h-3 text-plum-deep" />
                               Eligible
                             </span>
                           ) : (
                             <span 
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-sand-200 text-charcoal-600 border border-border-subtle"
+                              className="inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full font-label text-label-sm bg-light-error-container text-light-on-error-container"
                               title={eligibility.reason}
                             >
-                              <XCircle className="w-3 h-3 text-charcoal-400" />
+                              <XCircle className="w-3 h-3 text-light-on-error-container" />
                               Not Eligible
                             </span>
                           )}
@@ -233,7 +233,7 @@ export default function DrivesFeed({
                           <div className="flex gap-2">
                             <button
                               onClick={() => onOpenApply(drive)}
-                              className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-white bg-sage-600 hover:bg-sage-700 active:bg-sage-800 transition-colors shadow-subtle"
+                              className="flex-1 inline-flex items-center justify-center gap-1.5 px-gutter-md py-2 rounded-full font-label text-label-sm text-light-on-primary bg-light-primary hover:opacity-90 transition-opacity shadow-subtle"
                             >
                               <Send className="w-3 h-3" />
                               <span>Apply Now</span>
@@ -241,10 +241,10 @@ export default function DrivesFeed({
 
                             <button
                               onClick={() => onOpenOptOut(drive)}
-                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-clay-700 bg-clay-50 hover:bg-clay-100 border border-clay-200 transition-colors"
+                              className="inline-flex items-center justify-center gap-1.5 px-gutter-md py-2 rounded-full font-label text-label-sm font-semibold bg-light-error-container text-light-on-error-container border border-light-error/40 hover:bg-light-error hover:text-light-on-error shadow-subtle transition-colors"
                               title="Opt out with reason"
                             >
-                              <Ban className="w-3 h-3 text-clay-600" />
+                              <Ban className="w-3.5 h-3.5" />
                               <span>Opt-Out</span>
                             </button>
                           </div>

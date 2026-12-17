@@ -19,7 +19,7 @@ export default function Navbar({
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-40 bg-surface/95 backdrop-blur-md border-b border-border-subtle transition-all">
+    <header className="sticky top-0 z-40 bg-light-surface-container-lowest border-b border-light-outline-variant transition-all">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-16">
           
@@ -32,11 +32,11 @@ export default function Navbar({
             />
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-bold text-base sm:text-lg tracking-tight text-charcoal">
+                <span className="font-headline text-headline-md tracking-tight text-light-on-surface">
                   RajaRajeswari College of Engineering
                 </span>
               </div>
-              <p className="text-[11px] text-charcoal-500 hidden sm:block">
+              <p className="font-body text-body-sm text-light-on-surface-variant hidden sm:block">
                 Department of Training & Placement • Bengaluru
               </p>
             </div>
@@ -72,7 +72,7 @@ export default function Navbar({
             {/* Sign Out Button */}
             <button
               onClick={onLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-clay-700 bg-clay-50 hover:bg-clay-100 border border-clay-200 transition-colors"
+              className="inline-flex items-center gap-1.5 px-gutter-md py-1.5 rounded-full font-label text-label-sm text-light-error bg-light-error-container/60 hover:bg-light-error-container border border-light-error/20 transition-colors"
               title="Log out of placement portal"
             >
               <LogOut className="w-3.5 h-3.5 text-clay-600" />

@@ -4,26 +4,31 @@
 
 @layer base {
   body {
-    background-color: #F7F6F2;
-    color: #222524;
+    background-color: #DFD3E8;
+    color: #23192D;
+    font-family: 'Geist', sans-serif;
+  }
+
+  h1, h2, h3 {
+    font-family: 'Space Grotesk', sans-serif;
   }
 }
 
-/* Custom scrollbar for modern subtle appearance */
+/* Custom scrollbar aligned to Plum & Sunset Spectrum palette */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #F7F6F2;
+  background: #EAE1F0;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #D6D3C8;
+  background: #C58F83;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #B8B4A6;
+  background: #744F7C;
 }

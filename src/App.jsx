@@ -19,6 +19,7 @@ import NotificationDrawer from './components/NotificationDrawer';
 import Toast from './components/Toast';
 import PlacementChatbot from './components/PlacementChatbot';
 import StudentProfileModal from './components/StudentProfileModal';
+import { supabase } from './lib/supabaseClient';
 import {
   getStoredStudents,
   getStudentByUsn,
@@ -169,6 +170,69 @@ export default function App() {
     });
   };
 
+  const READ_NOTIFS_KEY = (usn) => `campus_cadence_read_notifs_${(usn || 'guest').toUpperCase()}`;
+
+  const getReadNotifIds = (usn) => {
+    try {
+      const raw = localStorage.getItem(READ_NOTIFS_KEY(usn));
+      return new Set(raw ? JSON.parse(raw) : []);
+    } catch {
+      return new Set();
+    }
+  };
+
+  const markNotifsReadInStorage = (usn, ids) => {
+    try {
+      const existing = getReadNotifIds(usn);
+      ids.forEach((id) => existing.add(id));
+      localStorage.setItem(READ_NOTIFS_KEY(usn), JSON.stringify(Array.from(existing)));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const buildStudentNotices = (usn, enrichedApps, drivesList) => {
+    const readIds = getReadNotifIds(usn);
+    const notices = [];
+
+    // 1. Admin responses (shortlists, round updates, selections)
+    (enrichedApps || [])
+      .filter((a) => a.usn?.toUpperCase() === usn?.toUpperCase() && a.type === 'applied')
+      .forEach((app) => {
+        const isAdminResponse =
+          app.status !== 'Applied' ||
+          (app.roundStage && app.roundStage !== 'Applied' && app.roundStage !== 'Round 1 (Screening)');
+        if (isAdminResponse) {
+          const id = `admin-resp-${app.driveId}-${app.status}-${app.roundStage}`;
+          notices.push({
+            id,
+            isAdminResponse: true,
+            title: `Admin Response • ${app.companyName}`,
+            message: `Placement Cell updated your application status to "${app.status}" (Current Stage: ${app.roundStage}).`,
+            time: app.appliedDate || 'Recently',
+            badge: app.status,
+            unread: !readIds.has(id)
+          });
+        }
+      });
+
+    // 2. Active drive announcements
+    (drivesList || []).slice(0, 5).forEach((d) => {
+      const id = `drive-notice-${d.id}`;
+      notices.push({
+        id,
+        isAdminResponse: false,
+        title: `Campus Drive • ${d.companyName}`,
+        message: `${d.role} (${d.package || 'Package TBD'}) — Cutoff ${d.minCgpa ?? 0} CGPA. Apply or opt out before ${d.deadline || 'deadline'}.`,
+        time: d.deadline || 'Active',
+        badge: 'Drive Open',
+        unread: !readIds.has(id)
+      });
+    });
+
+    return notices;
+  };
+
   const loadPortalData = async (studentUsn = null) => {
     const [fetchedDrives, fetchedStudents, fetchedApps] = await Promise.all([
       getStoredDrives(),
@@ -189,10 +253,20 @@ export default function App() {
       setResumes(fetchedResumes);
     }
 
+    const enrichedApps = enrichApplications(fetchedApps, fetchedStudents, fetchedDrives, fetchedResumes);
     setDrives(fetchedDrives);
     setAllStudents(fetchedStudents);
-    setApplications(enrichApplications(fetchedApps, fetchedStudents, fetchedDrives, fetchedResumes));
+    setApplications(enrichedApps);
     setSelectedCoordinatorDriveId((prev) => prev || fetchedDrives[0]?.id || null);
+
+    if (studentUsn) {
+      const notices = buildStudentNotices(studentUsn, enrichedApps, fetchedDrives);
+      setNotifications(notices);
+      if (notices.some((n) => n.isAdminResponse && n.unread)) {
+        setNotificationsOpen(true);
+        showToast('Placement Notice Board', 'You have a new response from the Placement Cell!');
+      }
+    }
 
     return { fetchedDrives, fetchedStudents, fetchedApps, fetchedResumes };
   };
@@ -358,6 +432,30 @@ export default function App() {
       });
     } else if (currentRole === 'student' && student?.usn) {
       loadPortalData(student.usn);
+
+      // Listen for live admin responses (round progression / new drives)
+      const upperUsn = student.usn.trim().toUpperCase();
+      const channel = supabase
+        .channel(`student-notices-${upperUsn}`)
+        .on(
+          'postgres_changes',
+          { event: 'UPDATE', schema: 'public', table: 'applications', filter: `student_usn=eq.${upperUsn}` },
+          () => {
+            loadPortalData(upperUsn);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: 'INSERT', schema: 'public', table: 'drives' },
+          () => {
+            loadPortalData(upperUsn);
+          }
+        )
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(channel);
+      };
     }
   }, [isAuthenticated, currentRole]);
 
@@ -630,7 +728,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-sand text-charcoal font-sans antialiased flex flex-col">
+    <div className="min-h-screen bg-light-surface text-light-on-surface font-body antialiased flex flex-col">
       
       {/* Header Navbar */}
       <Navbar
@@ -644,154 +742,145 @@ export default function App() {
       />
 
       {/* Main Body */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-16 space-y-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-page-margin py-section flex flex-col gap-section">
         
         {/* ======================================================== */}
         {/* VIEW 1: STUDENT PORTAL                                   */}
         {/* ======================================================== */}
         {currentRole === 'student' && (
-          <div className="space-y-6 animate-in fade-in duration-150">
+          <div className="flex flex-col gap-section animate-in fade-in duration-150">
             
-            {/* Student Profile Card (Expandable details) */}
+            {/* Top Profile Strip (Plum Gradient + 7-Stop Sunset Spectrum Bar) */}
             <StudentProfileCard
               student={student}
-              appliedCount={studentApps.length}
-              shortlistedCount={studentShortlisted.length}
               onOpenProfileModal={() => setStudentProfileModalOpen(true)}
             />
 
-            {/* Clean Segmented Navigation Tabs */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
-              <div className="inline-flex p-1 bg-sand-100 rounded-xl border border-border-subtle">
-                <button
-                  onClick={() => setStudentActiveTab('drives')}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all ${
-                    studentActiveTab === 'drives'
-                      ? 'bg-surface text-charcoal shadow-subtle border border-border-subtle'
-                      : 'text-charcoal-600 hover:text-charcoal'
-                  }`}
-                >
-                  <Building2 className={`w-4 h-4 ${studentActiveTab === 'drives' ? 'text-sage-600' : 'text-charcoal-400'}`} />
-                  <span>Campus Drives</span>
-                  <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-sand-200 text-charcoal-700 font-mono">
-                    {drives.length}
-                  </span>
-                </button>
+            {/* Main Workspace: Live Drives, My Submissions, and Resume Vault beside My Submissions */}
+            <div className="flex flex-col gap-gutter-md">
+              <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+                <div className="inline-flex flex-wrap items-center p-1 rounded-full bg-light-surface-container-low border border-light-outline-variant gap-1">
+                  <button
+                    onClick={() => setStudentActiveTab('drives')}
+                    className={`flex items-center gap-2 px-gutter-md py-1.5 rounded-full font-label text-label-sm transition-all ${
+                      studentActiveTab === 'drives'
+                        ? 'bg-light-primary text-light-on-primary shadow-subtle'
+                        : 'text-light-on-surface-variant hover:text-light-on-surface'
+                    }`}
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>Live placement drives</span>
+                    <span className={`font-mono text-[11px] px-1.5 rounded-full ${
+                      studentActiveTab === 'drives'
+                        ? 'bg-light-on-primary/20 text-light-on-primary'
+                        : 'bg-light-surface-container text-light-on-surface-variant'
+                    }`}>
+                      {drives.length}
+                    </span>
+                  </button>
 
-                <button
-                  onClick={() => setStudentActiveTab('vault')}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all ${
-                    studentActiveTab === 'vault'
-                      ? 'bg-surface text-charcoal shadow-subtle border border-border-subtle'
-                      : 'text-charcoal-600 hover:text-charcoal'
-                  }`}
-                >
-                  <FileText className={`w-4 h-4 ${studentActiveTab === 'vault' ? 'text-sage-600' : 'text-charcoal-400'}`} />
-                  <span>Resume Vault</span>
-                  <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-sand-200 text-charcoal-700 font-mono">
-                    {resumes.length}
-                  </span>
-                </button>
+                  <button
+                    onClick={() => setStudentActiveTab('applications')}
+                    className={`flex items-center gap-2 px-gutter-md py-1.5 rounded-full font-label text-label-sm transition-all ${
+                      studentActiveTab === 'applications'
+                        ? 'bg-light-primary text-light-on-primary shadow-subtle'
+                        : 'text-light-on-surface-variant hover:text-light-on-surface'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>My submissions</span>
+                    <span className={`font-mono text-[11px] px-1.5 rounded-full ${
+                      studentActiveTab === 'applications'
+                        ? 'bg-light-on-primary/20 text-light-on-primary'
+                        : 'bg-light-surface-container text-light-on-surface-variant'
+                    }`}>
+                      {studentApps.length + studentOptOuts.length}
+                    </span>
+                  </button>
 
-                <button
-                  onClick={() => setStudentActiveTab('applications')}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-all ${
-                    studentActiveTab === 'applications'
-                      ? 'bg-surface text-charcoal shadow-subtle border border-border-subtle'
-                      : 'text-charcoal-600 hover:text-charcoal'
-                  }`}
-                >
-                  <CheckCircle2 className={`w-4 h-4 ${studentActiveTab === 'applications' ? 'text-sage-600' : 'text-charcoal-400'}`} />
-                  <span>My Submissions</span>
-                  <span className="text-[11px] px-1.5 py-0.2 rounded-full bg-sand-200 text-charcoal-700 font-mono">
-                    {studentApps.length + studentOptOuts.length}
-                  </span>
-                </button>
+                  <button
+                    onClick={() => setStudentActiveTab('vault')}
+                    className={`flex items-center gap-2 px-gutter-md py-1.5 rounded-full font-label text-label-sm transition-all ${
+                      studentActiveTab === 'vault'
+                        ? 'bg-light-primary text-light-on-primary shadow-subtle'
+                        : 'text-light-on-surface-variant hover:text-light-on-surface'
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Resume vault</span>
+                    <span className={`font-mono text-[11px] px-1.5 rounded-full ${
+                      studentActiveTab === 'vault'
+                        ? 'bg-light-on-primary/20 text-light-on-primary'
+                        : 'bg-light-surface-container text-light-on-surface-variant'
+                    }`}>
+                      {resumes.length}
+                    </span>
+                  </button>
+                </div>
+
+                <span className="hidden sm:inline font-mono text-mono-md text-light-on-surface-variant">
+                  RRCE • Bengaluru
+                </span>
               </div>
 
-              <div className="flex items-center gap-2">
-                <span className="hidden lg:inline text-xs text-charcoal-400 font-medium">• RRCE • Bengaluru</span>
-              </div>
-            </div>
+              {/* TAB 1: DRIVES FEED */}
+              {studentActiveTab === 'drives' && (
+                <div className="animate-in fade-in duration-150">
+                  <DrivesFeed
+                    drives={drives}
+                    student={student}
+                    applications={applications}
+                    onOpenApply={handleOpenApplyModal}
+                    onOpenOptOut={handleOpenOptOutModal}
+                    onResetResponse={handleResetResponse}
+                  />
+                </div>
+              )}
 
-            {/* TAB 1: DRIVES FEED */}
-            {studentActiveTab === 'drives' && (
-              <div className="space-y-4 animate-in fade-in duration-150">
-                <DrivesFeed
-                  drives={drives}
-                  student={student}
-                  applications={applications}
-                  onOpenApply={handleOpenApplyModal}
-                  onOpenOptOut={handleOpenOptOutModal}
-                  onResetResponse={handleResetResponse}
-                />
-              </div>
-            )}
-
-            {/* TAB 2: RESUME VAULT */}
-            {studentActiveTab === 'vault' && (
-              <div className="space-y-4 animate-in fade-in duration-150">
-                <ResumeVault
-                  resumes={resumes}
-                  onPreviewResume={(res) => {
-                    setSelectedResumeToPreview(res);
-                    setPreviewResumeModalOpen(true);
-                  }}
-                  onSetDefaultResume={handleSetDefaultResume}
-                  onOpenUploadModal={() => setUploadResumeModalOpen(true)}
-                  onOpenCreateModal={() => setCreateResumeModalOpen(true)}
-                  onDownloadResume={handleDownloadResume}
-                  onDeleteResume={handleDeleteResume}
-                  defaultExpanded={true}
-                />
-              </div>
-            )}
-
-            {/* TAB 3: APPLICATIONS & OPT-OUT RECORD */}
-            {studentActiveTab === 'applications' && (
-              <div className="space-y-4 animate-in fade-in duration-150">
-                <div className="bg-surface rounded-2xl border border-border-subtle p-5 shadow-subtle">
-                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-border-subtle">
+              {/* TAB 2: APPLICATIONS & OPT-OUT RECORD */}
+              {studentActiveTab === 'applications' && (
+                <div className="bg-light-surface-container-lowest rounded-md border border-light-outline-variant overflow-hidden animate-in fade-in duration-150">
+                  <div className="flex items-center justify-between px-gutter-lg py-gutter-md border-b border-light-outline-variant bg-light-surface-container-low">
                     <div>
-                      <h3 className="text-base font-bold text-charcoal">My Placement Submissions</h3>
-                      <p className="text-xs text-charcoal-500">History of company applications and opt-out records</p>
+                      <h3 className="font-headline text-headline-md text-light-on-surface">My placement submissions</h3>
+                      <p className="font-body text-body-sm text-light-on-surface-variant">History of company applications and opt-out records</p>
                     </div>
-                    <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-sand-100 text-charcoal-700">
+                    <span className="font-mono text-mono-md px-gutter-sm py-1 rounded-full bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface">
                       {studentApps.length} Applied • {studentOptOuts.length} Opted-Out
                     </span>
                   </div>
 
                   {studentApps.length === 0 && studentOptOuts.length === 0 ? (
-                    <div className="py-12 text-center text-charcoal-400 text-xs">
-                      <p className="font-semibold text-charcoal">No applications submitted yet.</p>
-                      <p className="mt-1">Browse the <strong>Campus Drives</strong> tab to apply for eligible companies.</p>
+                    <div className="py-12 text-center text-light-on-surface-variant text-xs">
+                      <p className="font-title text-title-md text-light-on-surface">No applications submitted yet.</p>
+                      <p className="mt-1 font-body text-body-sm">Browse <strong>Live placement drives</strong> to apply for eligible companies.</p>
                     </div>
                   ) : (
-                    <div className="space-y-3">
+                    <div className="divide-y divide-light-outline-variant">
                       {/* Applied List */}
                       {studentApps.map(app => (
-                        <div key={app.id} className="p-4 rounded-xl border border-border-subtle bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-subtle">
+                        <div key={app.id} className="p-gutter-lg bg-light-surface-container-lowest flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div className="space-y-1">
                             <div className="flex items-center gap-2">
-                              <span className="font-bold text-sm text-charcoal">{app.companyName}</span>
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sage-50 text-sage-800 border border-sage-200">
+                              <span className="font-title text-title-md text-light-on-surface">{app.companyName}</span>
+                              <span className="px-gutter-sm py-0.5 rounded-full font-label text-label-sm bg-light-primary-container text-light-on-primary-container">
                                 {app.status}
                               </span>
                             </div>
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-charcoal-600">
-                              <span className="flex items-center gap-1 font-medium">
-                                <FileText className="w-3.5 h-3.5 text-sage-600" />
+                            <div className="flex flex-wrap items-center gap-2 font-body text-body-sm text-light-on-surface-variant">
+                              <span className="flex items-center gap-1 font-medium text-light-on-surface">
+                                <FileText className="w-3.5 h-3.5 text-light-primary" />
                                 {app.attachedResumeName}
                               </span>
-                              <span className="text-charcoal-300">•</span>
-                              <span>Stage: <strong>{app.roundStage}</strong></span>
-                              <span className="text-charcoal-300">•</span>
+                              <span>•</span>
+                              <span>Stage: <strong className="text-light-on-surface">{app.roundStage}</strong></span>
+                              <span>•</span>
                               <span>Applied: {app.appliedDate}</span>
                             </div>
                           </div>
 
                           <div className="text-right">
-                            <span className="inline-block px-3 py-1 rounded-lg text-xs font-semibold bg-sand-100 text-charcoal-700">
+                            <span className="inline-block px-gutter-md py-1 rounded-full font-label text-label-sm bg-light-surface-container-low border border-light-outline-variant text-light-on-surface">
                               Candidate Pool
                             </span>
                           </div>
@@ -800,24 +889,24 @@ export default function App() {
 
                       {/* Opted-Out List */}
                       {studentOptOuts.map(app => (
-                        <div key={app.id} className="p-4 rounded-xl border border-clay-200 bg-clay-50/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div key={app.id} className="p-gutter-lg bg-light-error-container/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                           <div className="space-y-1">
                             <div className="flex items-center gap-2">
-                              <span className="font-bold text-sm text-charcoal">{app.companyName}</span>
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-clay-100 text-clay-800 border border-clay-200">
+                              <span className="font-title text-title-md text-light-on-surface">{app.companyName}</span>
+                              <span className="px-gutter-sm py-0.5 rounded-full font-label text-label-sm bg-light-error-container text-light-on-error-container">
                                 Opted Out
                               </span>
                             </div>
-                            <div className="text-xs text-charcoal-600">
-                              Reason: <strong>{app.optOutReason}</strong>
-                              {app.optOutRemarks && <span className="text-charcoal-500"> — "{app.optOutRemarks}"</span>}
+                            <div className="font-body text-body-sm text-light-on-surface-variant">
+                              Reason: <strong className="text-light-on-surface">{app.optOutReason}</strong>
+                              {app.optOutRemarks && <span> — "{app.optOutRemarks}"</span>}
                             </div>
                           </div>
 
                           <div>
                             <button
                               onClick={() => handleResetResponse(app.driveId)}
-                              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-clay-200 text-clay-700 hover:bg-clay-50"
+                              className="px-gutter-md py-1.5 rounded-full font-label text-label-sm bg-light-surface-container-lowest border border-light-error/30 text-light-error hover:bg-light-error-container/50 transition-colors"
                             >
                               Withdraw Opt-Out
                             </button>
@@ -827,9 +916,27 @@ export default function App() {
                     </div>
                   )}
                 </div>
-              </div>
-            )}
+              )}
 
+              {/* TAB 3: RESUME VAULT (beside My Submissions) */}
+              {studentActiveTab === 'vault' && (
+                <div className="animate-in fade-in duration-150">
+                  <ResumeVault
+                    resumes={resumes}
+                    onPreviewResume={(res) => {
+                      setSelectedResumeToPreview(res);
+                      setPreviewResumeModalOpen(true);
+                    }}
+                    onSetDefaultResume={handleSetDefaultResume}
+                    onOpenUploadModal={() => setUploadResumeModalOpen(true)}
+                    onOpenCreateModal={() => setCreateResumeModalOpen(true)}
+                    onDownloadResume={handleDownloadResume}
+                    onDeleteResume={handleDeleteResume}
+                  />
+                </div>
+              )}
+
+            </div>
           </div>
         )}
 
@@ -1100,6 +1207,7 @@ export default function App() {
         onClose={() => setNotificationsOpen(false)}
         notifications={notifications}
         onMarkAllAsRead={() => {
+          markNotifsReadInStorage(student?.usn, notifications.map((n) => n.id));
           setNotifications(notifications.map(n => ({ ...n, unread: false })));
           showToast('Notices Read', 'All notices marked as read.');
         }}
